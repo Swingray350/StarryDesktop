@@ -8,6 +8,16 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>StarryDesktop</AssemblyName>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>StarryDesktop</Product>
+    <Authors>Swingray350</Authors>
+    <Company>Swingray350</Company>
+    <Copyright>Copyright (c) 2026 Swingray350</Copyright>
+    <Description>現在時刻と観測地の星配置を再現してデスクトップ壁紙を自動更新する Windows 常駐アプリ</Description>
+    <RepositoryUrl>https://github.com/Swingray350/StarryDesktop</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
   </PropertyGroup>
 
   <ItemGroup>

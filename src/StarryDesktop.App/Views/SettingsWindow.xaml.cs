@@ -136,6 +136,7 @@ public partial class SettingsWindow : Window
             AzimuthSlider.Value = Math.Round(settings.ViewAzimuthDeg);
             AltitudeSlider.Value = Math.Round(settings.ViewAltitudeDeg);
             FovSlider.Value = Math.Round(settings.FieldOfViewDeg);
+            EnablePanoramaCheckBox.IsChecked = settings.EnablePanoramaMultiMonitor;
 
             ShowConstellationsCheckBox.IsChecked = settings.ShowConstellationLines;
             ShowConstellationNamesCheckBox.IsChecked = settings.ShowConstellationNames;
@@ -149,6 +150,7 @@ public partial class SettingsWindow : Window
 
             int intervalIdx = FindNearestIntervalIndex(settings.UpdateIntervalMinutes);
             IntervalComboBox.SelectedIndex = intervalIdx;
+            RunAtStartupCheckBox.IsChecked = StartupRegistrationService.IsStartupEnabled();
 
             UpdateControlLabelsAndAvailability();
         }
@@ -208,6 +210,7 @@ public partial class SettingsWindow : Window
         settings.ViewAzimuthDeg = AzimuthSlider.Value;
         settings.ViewAltitudeDeg = AltitudeSlider.Value;
         settings.FieldOfViewDeg = FovSlider.Value;
+        settings.EnablePanoramaMultiMonitor = EnablePanoramaCheckBox.IsChecked == true;
         settings.ShowConstellationLines = ShowConstellationsCheckBox.IsChecked == true;
         settings.ShowConstellationNames = ShowConstellationNamesCheckBox.IsChecked == true;
         settings.FamousConstellationsOnly = FamousOnlyCheckBox.IsChecked == true;
@@ -324,8 +327,9 @@ public partial class SettingsWindow : Window
         if (status.LastUpdatedLocalTime is { } updatedAt)
         {
             string moonText = status.MoonDrawn ? "月あり" : "月なし";
+            string monitorText = status.MonitorCount > 1 ? $" ({status.MonitorCount}画面)" : string.Empty;
             WallpaperStatusText.Text =
-                $"最終壁紙更新: {updatedAt:yyyy/MM/dd HH:mm:ss} | {status.Width}x{status.Height} | 星 {status.VisibleStarsCount}個 / 惑星 {status.DrawnPlanetsCount}個 / {moonText}";
+                $"最終壁紙更新: {updatedAt:yyyy/MM/dd HH:mm:ss} | {status.Width}x{status.Height}{monitorText} | 星 {status.VisibleStarsCount}個 / 惑星 {status.DrawnPlanetsCount}個 / {moonText}";
         }
         else
         {
@@ -448,6 +452,7 @@ public partial class SettingsWindow : Window
         try
         {
             AppSettings newSettings = BuildSettingsFromUi();
+            StartupRegistrationService.SetStartupEnabled(RunAtStartupCheckBox.IsChecked == true);
             LoadFromSettings(newSettings);
             await _controller.ApplySettingsAsync(newSettings, updateWallpaperImmediately: true);
             await SchedulePreviewRenderAsync(immediate: true);

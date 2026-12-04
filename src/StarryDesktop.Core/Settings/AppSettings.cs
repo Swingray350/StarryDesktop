@@ -35,6 +35,11 @@ public sealed class AppSettings
     public double FieldOfViewDeg { get; set; } = 90.0;
 
     /// <summary>
+    /// マルチモニター時に配置に合わせて方角を繋げてパノラマ表示するかどうか。
+    /// </summary>
+    public bool EnablePanoramaMultiMonitor { get; set; } = true;
+
+    /// <summary>
     /// 壁紙を自動更新する間隔（分、5〜180）。
     /// </summary>
     public int UpdateIntervalMinutes { get; set; } = 15;
@@ -112,6 +117,7 @@ public sealed class AppSettings
             ViewAzimuthDeg = ViewAzimuthDeg,
             ViewAltitudeDeg = ViewAltitudeDeg,
             FieldOfViewDeg = FieldOfViewDeg,
+            EnablePanoramaMultiMonitor = EnablePanoramaMultiMonitor,
             UpdateIntervalMinutes = UpdateIntervalMinutes,
             ShowConstellationLines = ShowConstellationLines,
             ShowConstellationNames = ShowConstellationNames,

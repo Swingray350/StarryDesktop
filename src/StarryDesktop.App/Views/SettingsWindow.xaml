@@ -196,7 +196,10 @@
                                     TickFrequency="1"
                                     IsSnapToTickEnabled="True"
                                     ValueChanged="PreviewSlider_ValueChanged"
-                                    Margin="0,2,0,0"/>
+                                    Margin="0,2,0,4"/>
+                            <CheckBox x:Name="EnablePanoramaCheckBox"
+                                      Content="マルチモニター時に方角を繋げてパノラマ表示する"
+                                      Margin="0,4,0,0"/>
                         </StackPanel>
                     </Border>
 
@@ -273,16 +276,21 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- 更新間隔 -->
+                    <!-- 更新間隔・起動設定 -->
                     <Border Style="{StaticResource SectionCardStyle}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="120"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="自動更新の間隔" Style="{StaticResource SectionTitleStyle}" Margin="0"/>
-                            <ComboBox Grid.Column="1" x:Name="IntervalComboBox" Padding="6,4"/>
-                        </Grid>
+                        <StackPanel>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="120"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="自動更新の間隔" Style="{StaticResource SectionTitleStyle}" Margin="0"/>
+                                <ComboBox Grid.Column="1" x:Name="IntervalComboBox" Padding="6,4"/>
+                            </Grid>
+                            <CheckBox x:Name="RunAtStartupCheckBox"
+                                      Content="Windows 起動時にアプリを自動起動する"
+                                      Margin="0,2,0,0"/>
+                        </StackPanel>
                     </Border>
                 </StackPanel>
             </ScrollViewer>

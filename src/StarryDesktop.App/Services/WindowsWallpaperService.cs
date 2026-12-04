@@ -1,14 +1,16 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using StarryDesktop.Core.Astronomy;
 
 namespace StarryDesktop.App.Services;
 
 /// <summary>
-/// 生成した星空PNG画像を Windows デスクトップ壁紙として適用するサービスです。
+/// 生成した星空PNG画像を Windows デスクトップ壁紙として適用し、マルチモニター情報を取得するサービスです。
 /// Windows 8以降の標準 COM API（IDesktopWallpaper）を優先使用し、失敗時は SystemParametersInfoW へフォールバックします。
 /// </summary>
 public sealed class WindowsWallpaperService
@@ -32,90 +34,200 @@ public sealed class WindowsWallpaperService
     }
 
     /// <summary>
-    /// 次に書き込む壁紙ファイルパスを交互に切り替えて返します。
-    /// Windows側が同一パスの再設定をキャッシュ無視する現象を防ぐため、2ファイル（A/B）を交互に使用します。
+    /// 接続中のアクティブなモニター一覧（ID・仮想デスクトップ座標・物理解像度）を取得します。
+    /// 取得に失敗した場合はプライマリモニターの単一構成へフォールバックします。
     /// </summary>
-    public string AllocateNextWallpaperPath()
+    public IReadOnlyList<MonitorDescriptor> GetActiveMonitors()
     {
-        Directory.CreateDirectory(_wallpaperDirectory);
-        _useAlternateSlot = !_useAlternateSlot;
-        string fileName = _useAlternateSlot ? "starry_a.png" : "starry_b.png";
-        return Path.Combine(_wallpaperDirectory, fileName);
+        try
+        {
+            IReadOnlyList<MonitorDescriptor> monitors = ExecuteOnStaThread(EnumerateMonitorsCom);
+            if (monitors.Count > 0)
+            {
+                return monitors;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogError("Failed to enumerate monitors via IDesktopWallpaper", ex);
+        }
+
+        (int w, int h) = DisplayInfoService.GetPrimaryMonitorResolution();
+        return [new MonitorDescriptor(string.Empty, 0, 0, w, h)];
     }
 
     /// <summary>
-    /// 指定された画像ファイルをデスクトップ壁紙として適用します。
-    /// まず IDesktopWallpaper を試み、失敗した場合は従来の SystemParametersInfoW へフォールバックします。
+    /// 単一モニター用に次に書き込む壁紙ファイルパスを交互に切り替えて返します。
+    /// </summary>
+    public string AllocateNextWallpaperPath()
+    {
+        return AllocateNextWallpaperPaths(1)[0];
+    }
+
+    /// <summary>
+    /// モニター数分の出力壁紙ファイルパスを割り当てます。
+    /// Windows側が同一パスの再設定をキャッシュ無視する現象を防ぐため、更新ごとにA/Bスロットを交互に切り替えます。
+    /// </summary>
+    public IReadOnlyList<string> AllocateNextWallpaperPaths(int monitorCount)
+    {
+        int count = Math.Max(1, monitorCount);
+        Directory.CreateDirectory(_wallpaperDirectory);
+        _useAlternateSlot = !_useAlternateSlot;
+        string suffix = _useAlternateSlot ? "a" : "b";
+
+        var paths = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            paths[i] = Path.Combine(_wallpaperDirectory, $"starry_m{i}_{suffix}.png");
+        }
+
+        return paths;
+    }
+
+    /// <summary>
+    /// 単一の画像ファイルを全モニターのデスクトップ壁紙として適用します。
     /// </summary>
     public void ApplyWallpaper(string imagePath)
     {
-        if (string.IsNullOrWhiteSpace(imagePath))
-        {
-            throw new ArgumentException("Wallpaper path must not be empty.", nameof(imagePath));
-        }
+        ApplyWallpapers([(null, imagePath)]);
+    }
 
-        string fullPath = Path.GetFullPath(imagePath);
-        if (!File.Exists(fullPath))
-        {
-            throw new FileNotFoundException("Wallpaper image file was not found.", fullPath);
-        }
-
-        if (TryApplyWithDesktopWallpaper(fullPath))
+    /// <summary>
+    /// 各モニターに割り当てられた画像ファイルを一括でデスクトップ壁紙として適用します。
+    /// </summary>
+    public void ApplyWallpapers(IReadOnlyList<(string? MonitorId, string ImagePath)> assignments)
+    {
+        ArgumentNullException.ThrowIfNull(assignments);
+        if (assignments.Count == 0)
         {
             return;
         }
 
-        ApplyWithSystemParametersInfo(fullPath);
-    }
+        var resolved = new List<(string? MonitorId, string FullPath)>(assignments.Count);
+        foreach ((string? monitorId, string imagePath) in assignments)
+        {
+            if (string.IsNullOrWhiteSpace(imagePath))
+            {
+                throw new ArgumentException("Wallpaper path must not be empty.", nameof(assignments));
+            }
 
-    private static bool TryApplyWithDesktopWallpaper(string fullPath)
-    {
+            string fullPath = Path.GetFullPath(imagePath);
+            if (!File.Exists(fullPath))
+            {
+                throw new FileNotFoundException("Wallpaper image file was not found.", fullPath);
+            }
+
+            resolved.Add((string.IsNullOrWhiteSpace(monitorId) ? null : monitorId, fullPath));
+        }
+
         try
         {
-            // Shell COM を安定して呼び出すため、呼び出し元が MTA の場合は STA スレッド上で実行する
-            if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+            ExecuteOnStaThread(() =>
             {
-                InvokeDesktopWallpaperCom(fullPath);
+                InvokeSetWallpapersCom(resolved);
                 return true;
-            }
-
-            Exception? workerException = null;
-            var staThread = new Thread(() =>
-            {
-                try
-                {
-                    InvokeDesktopWallpaperCom(fullPath);
-                }
-                catch (Exception ex)
-                {
-                    workerException = ex;
-                }
-            })
-            {
-                IsBackground = true,
-                Name = "StarryDesktop_DesktopWallpaperCom"
-            };
-
-            staThread.SetApartmentState(ApartmentState.STA);
-            staThread.Start();
-            staThread.Join();
-
-            if (workerException is not null)
-            {
-                AppLogger.LogError("IDesktopWallpaper.SetWallpaper failed, falling back to SystemParametersInfoW", workerException);
-                return false;
-            }
-
-            return true;
+            });
+            return;
         }
         catch (Exception ex)
         {
-            AppLogger.LogError("IDesktopWallpaper initialization failed, falling back to SystemParametersInfoW", ex);
-            return false;
+            AppLogger.LogError("IDesktopWallpaper.SetWallpaper failed, falling back to SystemParametersInfoW", ex);
+        }
+
+        ApplyWithSystemParametersInfo(resolved[0].FullPath);
+    }
+
+    private static T ExecuteOnStaThread<T>(Func<T> action)
+    {
+        // Shell COM を安定して呼び出すため、呼び出し元が MTA の場合は STA スレッド上で実行する
+        if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+        {
+            return action();
+        }
+
+        T? result = default;
+        Exception? workerException = null;
+
+        var staThread = new Thread(() =>
+        {
+            try
+            {
+                result = action();
+            }
+            catch (Exception ex)
+            {
+                workerException = ex;
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "StarryDesktop_DesktopWallpaperCom"
+        };
+
+        staThread.SetApartmentState(ApartmentState.STA);
+        staThread.Start();
+        staThread.Join();
+
+        if (workerException is not null)
+        {
+            throw workerException;
+        }
+
+        return result!;
+    }
+
+    private static IReadOnlyList<MonitorDescriptor> EnumerateMonitorsCom()
+    {
+        (object instance, IDesktopWallpaper desktopWallpaper) = CreateDesktopWallpaperCom();
+        try
+        {
+            uint count = desktopWallpaper.GetMonitorDevicePathCount();
+            var list = new List<MonitorDescriptor>((int)count);
+
+            for (uint i = 0; i < count; i++)
+            {
+                string monitorId = desktopWallpaper.GetMonitorDevicePathAt(i);
+                if (string.IsNullOrWhiteSpace(monitorId))
+                {
+                    continue;
+                }
+
+                // 切断済み・無効モニターは GetMonitorRECT が失敗またはサイズ0になるため除外する
+                int hr = desktopWallpaper.GetMonitorRECT(monitorId, out NativeRect rect);
+                int width = rect.Right - rect.Left;
+                int height = rect.Bottom - rect.Top;
+
+                if (hr == 0 && width > 0 && height > 0)
+                {
+                    list.Add(new MonitorDescriptor(monitorId, rect.Left, rect.Top, width, height));
+                }
+            }
+
+            return list;
+        }
+        finally
+        {
+            Marshal.FinalReleaseComObject(instance);
         }
     }
 
-    private static void InvokeDesktopWallpaperCom(string fullPath)
+    private static void InvokeSetWallpapersCom(IReadOnlyList<(string? MonitorId, string FullPath)> assignments)
+    {
+        (object instance, IDesktopWallpaper desktopWallpaper) = CreateDesktopWallpaperCom();
+        try
+        {
+            foreach ((string? monitorId, string fullPath) in assignments)
+            {
+                desktopWallpaper.SetWallpaper(monitorId, fullPath);
+            }
+        }
+        finally
+        {
+            Marshal.FinalReleaseComObject(instance);
+        }
+    }
+
+    private static (object Instance, IDesktopWallpaper Interface) CreateDesktopWallpaperCom()
     {
         Type? comType = Type.GetTypeFromCLSID(ClsidDesktopWallpaper);
         if (comType is null)
@@ -129,15 +241,7 @@ public sealed class WindowsWallpaperService
             throw new InvalidOperationException("Created COM instance does not implement IDesktopWallpaper.");
         }
 
-        try
-        {
-            // monitorID に null を渡すことで全モニターへ壁紙を一括適用する
-            desktopWallpaper.SetWallpaper(null, fullPath);
-        }
-        finally
-        {
-            Marshal.FinalReleaseComObject(instance);
-        }
+        return (instance, desktopWallpaper);
     }
 
     private static void ApplyWithSystemParametersInfo(string fullPath)
@@ -155,15 +259,37 @@ public sealed class WindowsWallpaperService
         }
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
     [ComImport]
     [Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B")]
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IDesktopWallpaper
     {
-        // shobjidl_core.h の先頭メソッド（SetWallpaper）のみを宣言する
+        // shobjidl_core.h の先頭5スロットの vtable 順を正確に一致させる
         void SetWallpaper(
             [MarshalAs(UnmanagedType.LPWStr)] string? monitorID,
             [MarshalAs(UnmanagedType.LPWStr)] string wallpaper);
+
+        [return: MarshalAs(UnmanagedType.LPWStr)]
+        string GetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string? monitorID);
+
+        [return: MarshalAs(UnmanagedType.LPWStr)]
+        string GetMonitorDevicePathAt(uint monitorIndex);
+
+        uint GetMonitorDevicePathCount();
+
+        [PreserveSig]
+        int GetMonitorRECT(
+            [MarshalAs(UnmanagedType.LPWStr)] string monitorID,
+            out NativeRect displayRect);
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

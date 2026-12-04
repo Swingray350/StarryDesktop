@@ -1,9 +1,12 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32;
+using StarryDesktop.Core.Astronomy;
 using StarryDesktop.Core.Data;
 using StarryDesktop.Core.Settings;
 using StarryDesktop.Rendering;
@@ -22,7 +25,8 @@ public sealed record WallpaperStatusSnapshot(
     string? LastErrorMessage,
     int DrawnConstellationNamesCount = 0,
     bool MoonDrawn = false,
-    int DrawnPlanetsCount = 0);
+    int DrawnPlanetsCount = 0,
+    int MonitorCount = 1);
 
 /// <summary>
 /// 定期タイマーによる星空壁紙の自動生成・適用、設定変更の保存、およびプレビュー生成を統括するコントローラです。
@@ -39,6 +43,7 @@ public sealed class WallpaperController : IDisposable
     private AppSettings _currentSettings;
     private Timer? _timer;
     private WallpaperStatusSnapshot _lastStatus;
+    private bool _powerEventsSubscribed;
     private bool _disposed;
 
     /// <summary>
@@ -100,17 +105,24 @@ public sealed class WallpaperController : IDisposable
     }
 
     /// <summary>
-    /// 定期更新タイマーを開始し、必要に応じて初回の壁紙更新をバックグラウンドで実行します。
+    /// 定期更新タイマーおよびスリープ復帰監視を開始し、初回の壁紙更新をバックグラウンドで実行します。
     /// </summary>
     public void Start()
     {
         ThrowIfDisposed();
+
+        if (!_powerEventsSubscribed)
+        {
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+            _powerEventsSubscribed = true;
+        }
+
         RestartTimer();
         _ = UpdateWallpaperNowAsync();
     }
 
     /// <summary>
-    /// 現在の設定と現在時刻で直ちに星空壁紙を生成し、Windowsの壁紙として適用します。
+    /// 現在の設定と現在時刻で直ちに星空壁紙を生成し、接続中の全モニターへ適用します。
     /// </summary>
     public async Task<WallpaperStatusSnapshot> UpdateWallpaperNowAsync(CancellationToken cancellationToken = default)
     {
@@ -119,33 +131,69 @@ public sealed class WallpaperController : IDisposable
         try
         {
             AppSettings snapshot = CurrentSettings;
-            (int width, int height) = DisplayInfoService.GetPrimaryMonitorResolution();
 
-            SkyRenderResult renderResult = await Task.Run(() =>
+            WallpaperStatusSnapshot newStatus = await Task.Run(() =>
             {
                 StarCatalog catalog = _catalog.Value;
-                SkyRenderOptions options = SkyRenderOptions.FromSettings(
-                    snapshot,
-                    width,
-                    height,
-                    DateTimeOffset.UtcNow);
+                IReadOnlyList<MonitorDescriptor> monitors = _wallpaperService.GetActiveMonitors();
+                IReadOnlyList<MonitorViewPlan> plans = MonitorLayoutCalculator.BuildViewPlans(
+                    monitors,
+                    snapshot.ViewAzimuthDeg,
+                    snapshot.ViewAltitudeDeg,
+                    snapshot.FieldOfViewDeg,
+                    snapshot.EnablePanoramaMultiMonitor);
 
-                string targetPath = _wallpaperService.AllocateNextWallpaperPath();
-                SkyRenderResult result = _renderer.RenderToFile(catalog, options, targetPath);
-                _wallpaperService.ApplyWallpaper(targetPath);
-                return result;
+                IReadOnlyList<string> paths = _wallpaperService.AllocateNextWallpaperPaths(plans.Count);
+                DateTimeOffset observationUtc = DateTimeOffset.UtcNow;
+
+                var assignments = new List<(string? MonitorId, string ImagePath)>(plans.Count);
+                int maxStars = 0;
+                int totalSegments = 0;
+                int totalNames = 0;
+                bool anyMoonDrawn = false;
+                int maxPlanets = 0;
+
+                for (int i = 0; i < plans.Count; i++)
+                {
+                    MonitorViewPlan plan = plans[i];
+                    SkyRenderOptions options = SkyRenderOptions.FromSettings(
+                        snapshot,
+                        plan.Monitor.Width,
+                        plan.Monitor.Height,
+                        observationUtc) with
+                    {
+                        ViewAzimuthDeg = plan.ViewAzimuthDeg,
+                        ViewAltitudeDeg = plan.ViewAltitudeDeg
+                    };
+
+                    SkyRenderResult result = _renderer.RenderToFile(catalog, options, paths[i]);
+                    maxStars = Math.Max(maxStars, result.VisibleStarsCount);
+                    totalSegments += result.DrawnConstellationSegmentsCount;
+                    totalNames += result.DrawnConstellationNamesCount;
+                    anyMoonDrawn |= result.MoonDrawn;
+                    maxPlanets = Math.Max(maxPlanets, result.DrawnPlanetsCount);
+
+                    string? targetMonitorId = string.IsNullOrWhiteSpace(plan.Monitor.MonitorId)
+                        ? null
+                        : plan.Monitor.MonitorId;
+                    assignments.Add((targetMonitorId, paths[i]));
+                }
+
+                _wallpaperService.ApplyWallpapers(assignments);
+
+                MonitorDescriptor primary = plans[0].Monitor;
+                return new WallpaperStatusSnapshot(
+                    DateTimeOffset.Now,
+                    primary.Width,
+                    primary.Height,
+                    maxStars,
+                    totalSegments,
+                    null,
+                    totalNames,
+                    anyMoonDrawn,
+                    maxPlanets,
+                    plans.Count);
             }, cancellationToken).ConfigureAwait(false);
-
-            var newStatus = new WallpaperStatusSnapshot(
-                DateTimeOffset.Now,
-                width,
-                height,
-                renderResult.VisibleStarsCount,
-                renderResult.DrawnConstellationSegmentsCount,
-                null,
-                renderResult.DrawnConstellationNamesCount,
-                renderResult.MoonDrawn,
-                renderResult.DrawnPlanetsCount);
 
             UpdateStatus(newStatus);
             return newStatus;
@@ -287,6 +335,41 @@ public sealed class WallpaperController : IDisposable
         }, cancellationToken);
     }
 
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != PowerModes.Resume || _disposed)
+        {
+            return;
+        }
+
+        DateTimeOffset? lastUpdated = LastStatus.LastUpdatedLocalTime;
+        int intervalMinutes = CurrentSettings.UpdateIntervalMinutes;
+
+        if (lastUpdated is null || (DateTimeOffset.Now - lastUpdated.Value).TotalMinutes >= intervalMinutes)
+        {
+            AppLogger.LogInfo("System resumed from sleep; scheduling wallpaper refresh.");
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    // 復帰直後はディスプレイ構成と Explorer が安定するまで少し待機する
+                    await Task.Delay(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    RestartTimer();
+                    await UpdateWallpaperNowAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.LogError("Resume wallpaper refresh failed", ex);
+                }
+            });
+        }
+    }
+
     private void RestartTimer()
     {
         int intervalMinutes;
@@ -316,7 +399,7 @@ public sealed class WallpaperController : IDisposable
     }
 
     /// <summary>
-    /// タイマーおよび同期オブジェクトを解放します。
+    /// タイマー・電源イベント購読および同期オブジェクトを解放します。
     /// </summary>
     public void Dispose()
     {
@@ -326,6 +409,12 @@ public sealed class WallpaperController : IDisposable
         }
 
         _disposed = true;
+        if (_powerEventsSubscribed)
+        {
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            _powerEventsSubscribed = false;
+        }
+
         _timer?.Dispose();
         _timer = null;
         _updateLock.Dispose();
