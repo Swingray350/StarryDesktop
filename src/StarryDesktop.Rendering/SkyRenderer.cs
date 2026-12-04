@@ -60,15 +60,35 @@ public sealed class SkyRenderer
             options.ObservationTimeUtc,
             options.LongitudeDeg);
 
-        var camera = new SkyCamera(
-            options.ViewAzimuthDeg,
-            options.ViewAltitudeDeg,
-            options.FieldOfViewDeg,
-            width,
-            height);
+        SkyCamera camera = options.FocalLengthPxOverride is { } focalOverride && focalOverride > 0.0
+            ? new SkyCamera(
+                options.ViewAzimuthDeg,
+                options.ViewAltitudeDeg,
+                focalOverride,
+                width,
+                height,
+                options.PrincipalXOverride ?? width * 0.5,
+                options.PrincipalYOverride ?? height * 0.5)
+            : new SkyCamera(
+                options.ViewAzimuthDeg,
+                options.ViewAltitudeDeg,
+                options.FieldOfViewDeg,
+                width,
+                height);
 
-        // 1080pを基準としたスケール係数。プレビュー縮小画像や4Kでも星・線・文字・月の見た目を揃える
-        float scale = Math.Clamp(Math.Min(width, height) / 1080f, 0.45f, 2.5f);
+        // 1080pを基準としたスケール係数。物理サイズ補正値があれば実寸基準の統一スケールを優先する
+        float scale;
+        if (options.RenderScaleOverride is { } scaleOverride && float.IsFinite(scaleOverride) && scaleOverride > 0f)
+        {
+            scale = Math.Clamp(scaleOverride, 0.45f, 3.5f);
+        }
+        else
+        {
+            int shortEdge = options.ReferenceShortEdgePxOverride is { } refShortEdge && refShortEdge > 0
+                ? refShortEdge
+                : Math.Min(width, height);
+            scale = Math.Clamp(shortEdge / 1080f, 0.45f, 2.5f);
+        }
 
         using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
         if (surface is null)
@@ -509,7 +529,8 @@ public sealed class SkyRenderer
         double lstDeg,
         float scale)
     {
-        float margin = 36f * scale;
+        // モニター境界のすぐ外側に中心がある明るい星のハローや光条も隣画面へ途切れず繋がるよう広めに残す
+        float margin = 48f * scale;
         var visibleStars = new List<DrawableCelestialPoint>(2500);
 
         foreach (StarRecord star in catalog.Stars)
@@ -563,7 +584,7 @@ public sealed class SkyRenderer
         float scale)
     {
         IReadOnlyList<PlanetPosition> planets = SolarSystemCalculator.CalculatePlanets(options.ObservationTimeUtc);
-        float margin = 36f * scale;
+        float margin = 48f * scale;
 
         var drawablePoints = new List<DrawableCelestialPoint>(planets.Count);
         var labels = new List<DrawablePlanetLabel>(planets.Count);
@@ -752,7 +773,8 @@ public sealed class SkyRenderer
         float px = projected.Value.X;
         float py = projected.Value.Y;
         float moonRadiusPx = 13.5f * scale;
-        float margin = moonRadiusPx + 24f * scale;
+        // 満月時の最大ハロー半径（5.6 * moonRadiusPx）までモニター境界を越えて描画されるようにする
+        float margin = moonRadiusPx * 6.0f + 16f * scale;
 
         if (px < -margin || px > camera.Width + margin ||
             py < -margin || py > camera.Height + margin)

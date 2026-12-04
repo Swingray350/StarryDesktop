@@ -222,7 +222,28 @@ public sealed class SkyCamera
     public double FocalLengthPx { get; }
 
     /// <summary>
-    /// カメラの向き・視野角・画像サイズを指定して投影カメラを構築します。
+    /// 出力画像左端を原点とする投影中心（主点）のX座標（ピクセル）。
+    /// </summary>
+    public double PrincipalX { get; }
+
+    /// <summary>
+    /// 出力画像上端を原点とする投影中心（主点）のY座標（ピクセル）。
+    /// </summary>
+    public double PrincipalY { get; }
+
+    /// <summary>
+    /// 基準幅と水平視野角から透視投影の焦点距離（ピクセル単位）を算出します。
+    /// </summary>
+    public static double CalculateFocalLengthPx(int referenceWidth, double fieldOfViewDeg)
+    {
+        if (referenceWidth <= 0) throw new ArgumentOutOfRangeException(nameof(referenceWidth));
+
+        double clampedFov = Math.Clamp(fieldOfViewDeg, 10.0, 150.0);
+        return (referenceWidth * 0.5) / Math.Tan(AstroCalculator.DegreesToRadians(clampedFov) * 0.5);
+    }
+
+    /// <summary>
+    /// カメラの向き・視野角・画像サイズを指定して投影カメラを構築します（投影中心は画像中央）。
     /// </summary>
     public SkyCamera(
         double viewAzimuthDeg,
@@ -230,15 +251,42 @@ public sealed class SkyCamera
         double fieldOfViewDeg,
         int width,
         int height)
+        : this(
+            viewAzimuthDeg,
+            viewAltitudeDeg,
+            CalculateFocalLengthPx(width, fieldOfViewDeg),
+            width,
+            height,
+            width * 0.5,
+            height * 0.5)
+    {
+    }
+
+    /// <summary>
+    /// カメラの向き・焦点距離・画像サイズ・投影中心を指定してオフアクシス投影カメラを構築します。
+    /// マルチモニター環境で全画面を1つの仮想カメラから切り出す際に使用します。
+    /// </summary>
+    public SkyCamera(
+        double viewAzimuthDeg,
+        double viewAltitudeDeg,
+        double focalLengthPx,
+        int width,
+        int height,
+        double principalX,
+        double principalY)
     {
         if (width <= 0) throw new ArgumentOutOfRangeException(nameof(width));
         if (height <= 0) throw new ArgumentOutOfRangeException(nameof(height));
+        if (focalLengthPx <= 0.0 || double.IsNaN(focalLengthPx) || double.IsInfinity(focalLengthPx))
+        {
+            throw new ArgumentOutOfRangeException(nameof(focalLengthPx));
+        }
 
         Width = width;
         Height = height;
-
-        double clampedFov = Math.Clamp(fieldOfViewDeg, 10.0, 150.0);
-        FocalLengthPx = (width * 0.5) / Math.Tan(AstroCalculator.DegreesToRadians(clampedFov) * 0.5);
+        FocalLengthPx = focalLengthPx;
+        PrincipalX = principalX;
+        PrincipalY = principalY;
 
         _forward = AstroCalculator.HorizontalToEnu(viewAzimuthDeg, viewAltitudeDeg);
 
@@ -267,8 +315,8 @@ public sealed class SkyCamera
             return null;
         }
 
-        double x = Width * 0.5 + (Dot(dir, _right) / z) * FocalLengthPx;
-        double y = Height * 0.5 - (Dot(dir, _up) / z) * FocalLengthPx;
+        double x = PrincipalX + (Dot(dir, _right) / z) * FocalLengthPx;
+        double y = PrincipalY - (Dot(dir, _up) / z) * FocalLengthPx;
 
         return new ProjectedPoint((float)x, (float)y, coord.AltitudeDeg);
     }
@@ -279,8 +327,8 @@ public sealed class SkyCamera
     /// </summary>
     public HorizontalCoordinate UnprojectHorizontal(float screenX, float screenY)
     {
-        double nx = (screenX - Width * 0.5) / FocalLengthPx;
-        double ny = (Height * 0.5 - screenY) / FocalLengthPx;
+        double nx = (screenX - PrincipalX) / FocalLengthPx;
+        double ny = (PrincipalY - screenY) / FocalLengthPx;
 
         var raw = (
             X: _forward.X + nx * _right.X + ny * _up.X,

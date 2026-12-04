@@ -155,6 +155,46 @@
                     <Border Style="{StaticResource SectionCardStyle}">
                         <StackPanel>
                             <TextBlock Text="カメラ視界（方角と仰角）" Style="{StaticResource SectionTitleStyle}"/>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="105"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="マルチモニター表示" Style="{StaticResource LabelMutedStyle}"/>
+                                <ComboBox Grid.Column="1"
+                                          x:Name="MultiMonitorModeComboBox"
+                                          SelectionChanged="MultiMonitorModeComboBox_SelectionChanged"
+                                          Padding="6,4">
+                                    <ComboBoxItem Content="1枚の星空として繋げて表示（サイズ自動補正）"/>
+                                    <ComboBoxItem Content="全モニターに同じ空を表示"/>
+                                    <ComboBoxItem Content="モニターごとに方角を分ける"/>
+                                </ComboBox>
+                            </Grid>
+                            <TextBlock x:Name="MonitorSummaryText"
+                                       Text=""
+                                       FontSize="11"
+                                       Foreground="#95A5C6"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,0,6"/>
+                            <StackPanel x:Name="PerMonitorSelectorPanel"
+                                        Visibility="Collapsed"
+                                        Margin="0,0,0,8">
+                                <Grid Margin="0,0,0,3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="105"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="編集するモニター" Style="{StaticResource LabelMutedStyle}"/>
+                                    <ComboBox Grid.Column="1"
+                                              x:Name="TargetMonitorComboBox"
+                                              SelectionChanged="TargetMonitorComboBox_SelectionChanged"
+                                              Padding="6,4"/>
+                                </Grid>
+                                <TextBlock Text="選択したモニターごとに、下の方角・仰角を個別に設定できます"
+                                           FontSize="11"
+                                           Foreground="#95A5C6"
+                                           TextWrapping="Wrap"/>
+                            </StackPanel>
                             <UniformGrid Columns="4" Margin="0,0,0,8">
                                 <Button Content="北 (0°)" Margin="0,0,4,0" Style="{StaticResource DarkButtonStyle}" Click="NorthButton_Click"/>
                                 <Button Content="東 (90°)" Margin="2,0,2,0" Style="{StaticResource DarkButtonStyle}" Click="EastButton_Click"/>
@@ -196,10 +236,7 @@
                                     TickFrequency="1"
                                     IsSnapToTickEnabled="True"
                                     ValueChanged="PreviewSlider_ValueChanged"
-                                    Margin="0,2,0,4"/>
-                            <CheckBox x:Name="EnablePanoramaCheckBox"
-                                      Content="マルチモニター時に方角を繋げてパノラマ表示する"
-                                      Margin="0,4,0,0"/>
+                                    Margin="0,2,0,0"/>
                         </StackPanel>
                     </Border>
 

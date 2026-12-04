@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32;
@@ -43,7 +44,9 @@ public sealed class WallpaperController : IDisposable
     private AppSettings _currentSettings;
     private Timer? _timer;
     private WallpaperStatusSnapshot _lastStatus;
+    private CancellationTokenSource? _displayChangeCts;
     private bool _powerEventsSubscribed;
+    private bool _displayEventsSubscribed;
     private bool _disposed;
 
     /// <summary>
@@ -105,7 +108,7 @@ public sealed class WallpaperController : IDisposable
     }
 
     /// <summary>
-    /// 定期更新タイマーおよびスリープ復帰監視を開始し、初回の壁紙更新をバックグラウンドで実行します。
+    /// 定期更新タイマー・電源イベント・ディスプレイ構成変更監視を開始し、初回の壁紙更新をバックグラウンドで実行します。
     /// </summary>
     public void Start()
     {
@@ -117,8 +120,26 @@ public sealed class WallpaperController : IDisposable
             _powerEventsSubscribed = true;
         }
 
+        if (!_displayEventsSubscribed)
+        {
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+            _displayEventsSubscribed = true;
+        }
+
         RestartTimer();
         _ = UpdateWallpaperNowAsync();
+    }
+
+    /// <summary>
+    /// 接続中のアクティブなモニター一覧（左→右、上→下順）を取得します。
+    /// </summary>
+    public IReadOnlyList<MonitorDescriptor> GetActiveMonitors()
+    {
+        ThrowIfDisposed();
+        return _wallpaperService.GetActiveMonitors()
+            .OrderBy(m => m.Left)
+            .ThenBy(m => m.Top)
+            .ToList();
     }
 
     /// <summary>
@@ -141,7 +162,8 @@ public sealed class WallpaperController : IDisposable
                     snapshot.ViewAzimuthDeg,
                     snapshot.ViewAltitudeDeg,
                     snapshot.FieldOfViewDeg,
-                    snapshot.EnablePanoramaMultiMonitor);
+                    snapshot.GetResolvedMultiMonitorMode(),
+                    snapshot.BuildPerMonitorViewMap());
 
                 IReadOnlyList<string> paths = _wallpaperService.AllocateNextWallpaperPaths(plans.Count);
                 DateTimeOffset observationUtc = DateTimeOffset.UtcNow;
@@ -163,7 +185,12 @@ public sealed class WallpaperController : IDisposable
                         observationUtc) with
                     {
                         ViewAzimuthDeg = plan.ViewAzimuthDeg,
-                        ViewAltitudeDeg = plan.ViewAltitudeDeg
+                        ViewAltitudeDeg = plan.ViewAltitudeDeg,
+                        FocalLengthPxOverride = plan.FocalLengthPx,
+                        PrincipalXOverride = plan.PrincipalX,
+                        PrincipalYOverride = plan.PrincipalY,
+                        ReferenceShortEdgePxOverride = plan.ReferenceShortEdgePx,
+                        RenderScaleOverride = plan.RenderScaleOverride
                     };
 
                     SkyRenderResult result = _renderer.RenderToFile(catalog, options, paths[i]);
@@ -370,6 +397,52 @@ public sealed class WallpaperController : IDisposable
         }
     }
 
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        CancellationToken token;
+        lock (_stateSync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _displayChangeCts?.Cancel();
+            _displayChangeCts?.Dispose();
+            _displayChangeCts = new CancellationTokenSource();
+            token = _displayChangeCts.Token;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                // ディスプレイ設定変更イベントは連続発火するため2秒間デバウンスして安定後に再描画する
+                await Task.Delay(TimeSpan.FromSeconds(2), token).ConfigureAwait(false);
+                if (_disposed || token.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                AppLogger.LogInfo("Display configuration changed; refreshing multi-monitor wallpaper.");
+                await UpdateWallpaperNowAsync(token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // 後続の変更イベントまたは終了によるキャンセルは正常動作
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("DisplaySettingsChanged wallpaper refresh failed", ex);
+            }
+        });
+    }
+
     private void RestartTimer()
     {
         int intervalMinutes;
@@ -413,6 +486,19 @@ public sealed class WallpaperController : IDisposable
         {
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             _powerEventsSubscribed = false;
+        }
+
+        if (_displayEventsSubscribed)
+        {
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            _displayEventsSubscribed = false;
+        }
+
+        lock (_stateSync)
+        {
+            _displayChangeCts?.Cancel();
+            _displayChangeCts?.Dispose();
+            _displayChangeCts = null;
         }
 
         _timer?.Dispose();

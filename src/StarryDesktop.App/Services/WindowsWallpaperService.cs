@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using Microsoft.Win32;
 using StarryDesktop.Core.Astronomy;
 
 namespace StarryDesktop.App.Services;
@@ -199,7 +200,8 @@ public sealed class WindowsWallpaperService
 
                 if (hr == 0 && width > 0 && height > 0)
                 {
-                    list.Add(new MonitorDescriptor(monitorId, rect.Left, rect.Top, width, height));
+                    (double? physW, double? physH, string? displayName) = TryReadMonitorEdid(monitorId, width, height);
+                    list.Add(new MonitorDescriptor(monitorId, rect.Left, rect.Top, width, height, physW, physH, displayName));
                 }
             }
 
@@ -211,11 +213,66 @@ public sealed class WindowsWallpaperService
         }
     }
 
+    private static (double? WidthMm, double? HeightMm, string? DisplayName) TryReadMonitorEdid(
+        string monitorId,
+        int pixelWidth,
+        int pixelHeight)
+    {
+        try
+        {
+            if (!EdidParser.TryBuildRegistrySubKeyFromMonitorId(monitorId, out string subKeyPath))
+            {
+                return (null, null, null);
+            }
+
+            using RegistryKey? key = Registry.LocalMachine.OpenSubKey(subKeyPath, writable: false);
+            if (key?.GetValue("EDID") is not byte[] edidBytes)
+            {
+                return (null, null, null);
+            }
+
+            if (!EdidParser.TryParse(edidBytes, out EdidDisplayInfo info))
+            {
+                return (null, null, null);
+            }
+
+            (double? alignedW, double? alignedH) = EdidParser.AlignPhysicalOrientation(
+                info.PhysicalWidthMm,
+                info.PhysicalHeightMm,
+                pixelWidth,
+                pixelHeight);
+
+            return (alignedW, alignedH, info.DisplayName);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogError($"Failed to read EDID for monitor: {monitorId}", ex);
+            return (null, null, null);
+        }
+    }
+
     private static void InvokeSetWallpapersCom(IReadOnlyList<(string? MonitorId, string FullPath)> assignments)
     {
         (object instance, IDesktopWallpaper desktopWallpaper) = CreateDesktopWallpaperCom();
         try
         {
+            if (assignments.Count > 1)
+            {
+                // マルチモニター個別適用時に Windows 側の配置設定が「スパン」や「中央」のままだと
+                // 各画面の星が拡大・ズレを起こすため、等倍表示の Fill（ページ幅に合わせる）を保証する
+                try
+                {
+                    if (desktopWallpaper.GetPosition() != DesktopWallpaperPosition.Fill)
+                    {
+                        desktopWallpaper.SetPosition(DesktopWallpaperPosition.Fill);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.LogError("Failed to ensure IDesktopWallpaper position is Fill", ex);
+                }
+            }
+
             foreach ((string? monitorId, string fullPath) in assignments)
             {
                 desktopWallpaper.SetWallpaper(monitorId, fullPath);
@@ -268,12 +325,22 @@ public sealed class WindowsWallpaperService
         public int Bottom;
     }
 
+    private enum DesktopWallpaperPosition : uint
+    {
+        Center = 0,
+        Tile = 1,
+        Stretch = 2,
+        Fit = 3,
+        Fill = 4,
+        Span = 5
+    }
+
     [ComImport]
     [Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B")]
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IDesktopWallpaper
     {
-        // shobjidl_core.h の先頭5スロットの vtable 順を正確に一致させる
+        // shobjidl_core.h の先頭9スロットの vtable 順を正確に一致させる
         void SetWallpaper(
             [MarshalAs(UnmanagedType.LPWStr)] string? monitorID,
             [MarshalAs(UnmanagedType.LPWStr)] string wallpaper);
@@ -290,6 +357,14 @@ public sealed class WindowsWallpaperService
         int GetMonitorRECT(
             [MarshalAs(UnmanagedType.LPWStr)] string monitorID,
             out NativeRect displayRect);
+
+        void SetBackgroundColor(uint color);
+
+        uint GetBackgroundColor();
+
+        void SetPosition(DesktopWallpaperPosition position);
+
+        DesktopWallpaperPosition GetPosition();
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

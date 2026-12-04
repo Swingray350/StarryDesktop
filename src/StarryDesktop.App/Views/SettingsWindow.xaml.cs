@@ -10,6 +10,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 using StarryDesktop.App.Services;
+using StarryDesktop.Core.Astronomy;
 using StarryDesktop.Core.Models;
 using StarryDesktop.Core.Settings;
 using StarryDesktop.Rendering;
@@ -35,6 +36,11 @@ public partial class SettingsWindow : Window
     private readonly WallpaperController _controller;
     private bool _isInitializingUi;
     private CancellationTokenSource? _previewCts;
+    private IReadOnlyList<MonitorDescriptor> _activeMonitors = [];
+    private double _baseViewAzimuthDeg = 180.0;
+    private double _baseViewAltitudeDeg = 38.0;
+    private readonly Dictionary<string, (double AzimuthDeg, double AltitudeDeg)> _perMonitorDrafts =
+        new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// <see cref="WallpaperController"/> を受け取って設定ウィンドウを初期化します。
@@ -133,10 +139,24 @@ public partial class SettingsWindow : Window
             LongitudeTextBox.Text = settings.LongitudeDeg.ToString("F2", CultureInfo.InvariantCulture);
             SelectMatchingCityPreset(settings.LatitudeDeg, settings.LongitudeDeg);
 
-            AzimuthSlider.Value = Math.Round(settings.ViewAzimuthDeg);
-            AltitudeSlider.Value = Math.Round(settings.ViewAltitudeDeg);
+            _baseViewAzimuthDeg = Math.Round(settings.ViewAzimuthDeg);
+            _baseViewAltitudeDeg = Math.Round(settings.ViewAltitudeDeg);
             FovSlider.Value = Math.Round(settings.FieldOfViewDeg);
-            EnablePanoramaCheckBox.IsChecked = settings.EnablePanoramaMultiMonitor;
+
+            RefreshActiveMonitorsInfo();
+            LoadPerMonitorDrafts(settings);
+
+            MultiMonitorMode mode = settings.GetResolvedMultiMonitorMode();
+            MultiMonitorModeComboBox.SelectedIndex = mode switch
+            {
+                MultiMonitorMode.SameView => 1,
+                MultiMonitorMode.PerMonitor => 2,
+                _ => 0
+            };
+
+            int preferredTargetIndex = Math.Max(0, TargetMonitorComboBox.SelectedIndex);
+            RebuildTargetMonitorDropdown(preferredTargetIndex);
+            SyncSlidersForCurrentMode();
 
             ShowConstellationsCheckBox.IsChecked = settings.ShowConstellationLines;
             ShowConstellationNamesCheckBox.IsChecked = settings.ShowConstellationNames;
@@ -158,6 +178,187 @@ public partial class SettingsWindow : Window
         {
             _isInitializingUi = false;
         }
+    }
+
+    private void RefreshActiveMonitorsInfo()
+    {
+        _activeMonitors = _controller.GetActiveMonitors();
+        if (_activeMonitors.Count == 0)
+        {
+            MonitorSummaryText.Text = "検出中: モニター情報を取得できませんでした";
+            return;
+        }
+
+        if (_activeMonitors.Count == 1)
+        {
+            MonitorSummaryText.Text = $"検出中: 1台（{FormatMonitorSpec(_activeMonitors[0])}）";
+            return;
+        }
+
+        var parts = new List<string>(_activeMonitors.Count);
+        for (int i = 0; i < _activeMonitors.Count; i++)
+        {
+            string role = GetMonitorRoleLabel(i, _activeMonitors);
+            parts.Add($"{role}: {FormatMonitorSpec(_activeMonitors[i])}");
+        }
+
+        MonitorSummaryText.Text = $"検出中: {_activeMonitors.Count}台（{string.Join(" / ", parts)}）";
+    }
+
+    private void LoadPerMonitorDrafts(AppSettings settings)
+    {
+        _perMonitorDrafts.Clear();
+        foreach (MonitorViewOverride item in settings.PerMonitorViews)
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.MonitorId))
+            {
+                continue;
+            }
+
+            _perMonitorDrafts[item.MonitorId.Trim()] = (
+                Math.Round(AstroCalculator.NormalizeDegrees(item.ViewAzimuthDeg)),
+                Math.Round(Math.Clamp(item.ViewAltitudeDeg, 5.0, 85.0)));
+        }
+
+        // 未登録の接続モニターには基準視界を初期値として割り当てる
+        foreach (MonitorDescriptor monitor in _activeMonitors)
+        {
+            if (!string.IsNullOrWhiteSpace(monitor.MonitorId) && !_perMonitorDrafts.ContainsKey(monitor.MonitorId))
+            {
+                _perMonitorDrafts[monitor.MonitorId] = (_baseViewAzimuthDeg, _baseViewAltitudeDeg);
+            }
+        }
+    }
+
+    private void RebuildTargetMonitorDropdown(int preferredIndex)
+    {
+        TargetMonitorComboBox.Items.Clear();
+        for (int i = 0; i < _activeMonitors.Count; i++)
+        {
+            TargetMonitorComboBox.Items.Add(FormatTargetMonitorDropdownLabel(i));
+        }
+
+        if (_activeMonitors.Count > 0)
+        {
+            TargetMonitorComboBox.SelectedIndex = Math.Clamp(preferredIndex, 0, _activeMonitors.Count - 1);
+        }
+    }
+
+    private void UpdateTargetMonitorItemLabel(int index)
+    {
+        if (index < 0 || index >= _activeMonitors.Count || index >= TargetMonitorComboBox.Items.Count)
+        {
+            return;
+        }
+
+        bool prevInit = _isInitializingUi;
+        _isInitializingUi = true;
+        try
+        {
+            TargetMonitorComboBox.Items[index] = FormatTargetMonitorDropdownLabel(index);
+            TargetMonitorComboBox.SelectedIndex = index;
+        }
+        finally
+        {
+            _isInitializingUi = prevInit;
+        }
+    }
+
+    private string FormatTargetMonitorDropdownLabel(int index)
+    {
+        MonitorDescriptor m = _activeMonitors[index];
+        string role = GetMonitorRoleLabel(index, _activeMonitors);
+        string namePart = !string.IsNullOrWhiteSpace(m.DisplayName) ? $" - {m.DisplayName}" : string.Empty;
+        (double az, _) = GetDraftForMonitor(m);
+        return $"モニター{index + 1} ({role}){namePart} ({FormatMonitorSpec(m)}) [{FormatCardinalDirection(az)} {az:0}°]";
+    }
+
+    private (double AzimuthDeg, double AltitudeDeg) GetDraftForMonitor(MonitorDescriptor monitor)
+    {
+        if (!string.IsNullOrWhiteSpace(monitor.MonitorId) &&
+            _perMonitorDrafts.TryGetValue(monitor.MonitorId, out (double AzimuthDeg, double AltitudeDeg) draft))
+        {
+            return draft;
+        }
+
+        return (_baseViewAzimuthDeg, _baseViewAltitudeDeg);
+    }
+
+    private void SyncSlidersForCurrentMode()
+    {
+        MultiMonitorMode mode = GetSelectedMultiMonitorMode();
+        PerMonitorSelectorPanel.Visibility = mode == MultiMonitorMode.PerMonitor
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        TargetMonitorComboBox.IsEnabled = _activeMonitors.Count > 0;
+
+        if (mode == MultiMonitorMode.PerMonitor && GetSelectedTargetMonitor() is { } target)
+        {
+            (double az, double alt) = GetDraftForMonitor(target);
+            AzimuthSlider.Value = az;
+            AltitudeSlider.Value = alt;
+        }
+        else
+        {
+            AzimuthSlider.Value = _baseViewAzimuthDeg;
+            AltitudeSlider.Value = _baseViewAltitudeDeg;
+        }
+    }
+
+    private MultiMonitorMode GetSelectedMultiMonitorMode()
+    {
+        return MultiMonitorModeComboBox.SelectedIndex switch
+        {
+            1 => MultiMonitorMode.SameView,
+            2 => MultiMonitorMode.PerMonitor,
+            _ => MultiMonitorMode.Panorama
+        };
+    }
+
+    private MonitorDescriptor? GetSelectedTargetMonitor()
+    {
+        int idx = TargetMonitorComboBox.SelectedIndex;
+        return idx >= 0 && idx < _activeMonitors.Count ? _activeMonitors[idx] : null;
+    }
+
+    private static string FormatMonitorSpec(MonitorDescriptor monitor)
+    {
+        return monitor.DiagonalInches is { } inches
+            ? $"{monitor.Width}×{monitor.Height}・{inches:F1}型"
+            : $"{monitor.Width}×{monitor.Height}";
+    }
+
+    private static string GetMonitorRoleLabel(int index, IReadOnlyList<MonitorDescriptor> monitors)
+    {
+        if (monitors.Count == 2)
+        {
+            int dx = Math.Abs(monitors[1].Left - monitors[0].Left);
+            int dy = Math.Abs(monitors[1].Top - monitors[0].Top);
+            if (dx >= dy)
+            {
+                return index == 0 ? "左" : "右";
+            }
+
+            return index == 0 ? "上" : "下";
+        }
+
+        if (monitors.Count == 3)
+        {
+            int spanX = Math.Abs(monitors[2].Left - monitors[0].Left);
+            int spanY = Math.Abs(monitors[2].Top - monitors[0].Top);
+            if (spanX >= spanY)
+            {
+                return index switch
+                {
+                    0 => "左",
+                    1 => "中央",
+                    _ => "右"
+                };
+            }
+        }
+
+        return $"#{index + 1}";
     }
 
     private void SelectMatchingCityPreset(double lat, double lon)
@@ -207,10 +408,31 @@ public partial class SettingsWindow : Window
             settings.LongitudeDeg = lon;
         }
 
-        settings.ViewAzimuthDeg = AzimuthSlider.Value;
-        settings.ViewAltitudeDeg = AltitudeSlider.Value;
+        settings.ViewAzimuthDeg = _baseViewAzimuthDeg;
+        settings.ViewAltitudeDeg = _baseViewAltitudeDeg;
         settings.FieldOfViewDeg = FovSlider.Value;
-        settings.EnablePanoramaMultiMonitor = EnablePanoramaCheckBox.IsChecked == true;
+
+        MultiMonitorMode mode = GetSelectedMultiMonitorMode();
+        settings.MultiMonitorMode = mode;
+        settings.EnablePanoramaMultiMonitor = mode == MultiMonitorMode.Panorama;
+
+        var perMonitorList = new List<MonitorViewOverride>(_perMonitorDrafts.Count);
+        foreach ((string monitorId, (double az, double alt)) in _perMonitorDrafts)
+        {
+            if (string.IsNullOrWhiteSpace(monitorId))
+            {
+                continue;
+            }
+
+            perMonitorList.Add(new MonitorViewOverride
+            {
+                MonitorId = monitorId,
+                ViewAzimuthDeg = az,
+                ViewAltitudeDeg = alt
+            });
+        }
+        settings.PerMonitorViews = perMonitorList;
+
         settings.ShowConstellationLines = ShowConstellationsCheckBox.IsChecked == true;
         settings.ShowConstellationNames = ShowConstellationNamesCheckBox.IsChecked == true;
         settings.FamousConstellationsOnly = FamousOnlyCheckBox.IsChecked == true;
@@ -273,6 +495,18 @@ public partial class SettingsWindow : Window
 
             AppSettings previewSettings = BuildSettingsFromUi();
             (int monW, int monH) = DisplayInfoService.GetPrimaryMonitorResolution();
+            string previewLabelPrefix = "プレビュー";
+
+            if (previewSettings.GetResolvedMultiMonitorMode() == MultiMonitorMode.PerMonitor &&
+                GetSelectedTargetMonitor() is { } targetMonitor)
+            {
+                monW = targetMonitor.Width;
+                monH = targetMonitor.Height;
+                (double az, double alt) = GetDraftForMonitor(targetMonitor);
+                previewSettings.ViewAzimuthDeg = az;
+                previewSettings.ViewAltitudeDeg = alt;
+                previewLabelPrefix = $"モニター{TargetMonitorComboBox.SelectedIndex + 1} プレビュー";
+            }
 
             // モニターと同じアスペクト比でプレビュー用解像度（長辺960px）を決定する
             int previewW = 960;
@@ -292,7 +526,7 @@ public partial class SettingsWindow : Window
             BitmapImage bitmap = LoadBitmapFromBytes(result.PngBytes);
             PreviewImage.Source = bitmap;
             string moonInfo = result.MoonDrawn ? "月あり" : "月なし";
-            PreviewMetaText.Text = $"プレビュー: 星 {result.VisibleStarsCount}個 / 惑星 {result.DrawnPlanetsCount}個 / {moonInfo} / 名称 {result.DrawnConstellationNamesCount + result.DrawnPlanetNamesCount}件";
+            PreviewMetaText.Text = $"{previewLabelPrefix}: 星 {result.VisibleStarsCount}個 / 惑星 {result.DrawnPlanetsCount}個 / {moonInfo} / 名称 {result.DrawnConstellationNamesCount + result.DrawnPlanetNamesCount}件";
         }
         catch (OperationCanceledException)
         {
@@ -405,6 +639,48 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void MultiMonitorModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializingUi || !IsLoaded)
+        {
+            return;
+        }
+
+        _isInitializingUi = true;
+        try
+        {
+            SyncSlidersForCurrentMode();
+            UpdateControlLabelsAndAvailability();
+        }
+        finally
+        {
+            _isInitializingUi = false;
+        }
+
+        _ = SchedulePreviewRenderAsync(immediate: true);
+    }
+
+    private void TargetMonitorComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializingUi || !IsLoaded)
+        {
+            return;
+        }
+
+        _isInitializingUi = true;
+        try
+        {
+            SyncSlidersForCurrentMode();
+            UpdateControlLabelsAndAvailability();
+        }
+        finally
+        {
+            _isInitializingUi = false;
+        }
+
+        _ = SchedulePreviewRenderAsync(immediate: true);
+    }
+
     private void NorthButton_Click(object sender, RoutedEventArgs e) => AzimuthSlider.Value = 0;
     private void EastButton_Click(object sender, RoutedEventArgs e) => AzimuthSlider.Value = 90;
     private void SouthButton_Click(object sender, RoutedEventArgs e) => AzimuthSlider.Value = 180;
@@ -415,6 +691,23 @@ public partial class SettingsWindow : Window
         if (_isInitializingUi || !IsLoaded)
         {
             return;
+        }
+
+        if (ReferenceEquals(sender, AzimuthSlider) || ReferenceEquals(sender, AltitudeSlider))
+        {
+            if (GetSelectedMultiMonitorMode() == MultiMonitorMode.PerMonitor)
+            {
+                if (GetSelectedTargetMonitor() is { } target && !string.IsNullOrWhiteSpace(target.MonitorId))
+                {
+                    _perMonitorDrafts[target.MonitorId] = (AzimuthSlider.Value, AltitudeSlider.Value);
+                    UpdateTargetMonitorItemLabel(TargetMonitorComboBox.SelectedIndex);
+                }
+            }
+            else
+            {
+                _baseViewAzimuthDeg = AzimuthSlider.Value;
+                _baseViewAltitudeDeg = AltitudeSlider.Value;
+            }
         }
 
         UpdateControlLabelsAndAvailability();

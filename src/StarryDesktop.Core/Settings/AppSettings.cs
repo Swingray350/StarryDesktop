@@ -1,8 +1,52 @@
 #nullable enable
 
+using System;
+using System.Collections.Generic;
 using StarryDesktop.Core.Astronomy;
 
 namespace StarryDesktop.Core.Settings;
+
+/// <summary>
+/// マルチモニター接続時の壁紙表示モードを表します。
+/// </summary>
+public enum MultiMonitorMode
+{
+    /// <summary>
+    /// 物理配置と物理サイズに合わせて1枚の連続した星空として繋げて表示します。
+    /// </summary>
+    Panorama = 0,
+
+    /// <summary>
+    /// 全モニターに同じ方角・仰角の星空を表示します。
+    /// </summary>
+    SameView = 1,
+
+    /// <summary>
+    /// モニターごとに個別の方角・仰角を割り当てて表示します。
+    /// </summary>
+    PerMonitor = 2
+}
+
+/// <summary>
+/// モニター別の視界方角・仰角設定を保持します。
+/// </summary>
+public sealed class MonitorViewOverride
+{
+    /// <summary>
+    /// Windows が識別するモニターデバイスID。
+    /// </summary>
+    public string MonitorId { get; set; } = string.Empty;
+
+    /// <summary>
+    /// このモニターに割り当てる視線方位角（度）。
+    /// </summary>
+    public double ViewAzimuthDeg { get; set; } = 180.0;
+
+    /// <summary>
+    /// このモニターに割り当てる視線仰角（度）。
+    /// </summary>
+    public double ViewAltitudeDeg { get; set; } = 38.0;
+}
 
 /// <summary>
 /// 星空壁紙の生成・自動更新に関するユーザー設定を保持します。
@@ -35,9 +79,19 @@ public sealed class AppSettings
     public double FieldOfViewDeg { get; set; } = 90.0;
 
     /// <summary>
-    /// マルチモニター時に配置に合わせて方角を繋げてパノラマ表示するかどうか。
+    /// マルチモニター時に配置に合わせて方角を繋げてパノラマ表示するかどうか（後方互換用）。
     /// </summary>
     public bool EnablePanoramaMultiMonitor { get; set; } = true;
+
+    /// <summary>
+    /// マルチモニター接続時の表示モード。未設定（null）の場合は <see cref="EnablePanoramaMultiMonitor"/> から解決されます。
+    /// </summary>
+    public MultiMonitorMode? MultiMonitorMode { get; set; }
+
+    /// <summary>
+    /// 「モニターごとに方角を分ける」選択時の各モニター個別視界設定一覧。
+    /// </summary>
+    public List<MonitorViewOverride> PerMonitorViews { get; set; } = [];
 
     /// <summary>
     /// 壁紙を自動更新する間隔（分、5〜180）。
@@ -90,6 +144,47 @@ public sealed class AppSettings
     public double StarBrightness { get; set; } = 1.0;
 
     /// <summary>
+    /// 旧設定互換を含めて有効なマルチモニター表示モードを解決します。
+    /// </summary>
+    public MultiMonitorMode GetResolvedMultiMonitorMode()
+    {
+        if (MultiMonitorMode is { } mode && Enum.IsDefined(mode))
+        {
+            return mode;
+        }
+
+        return EnablePanoramaMultiMonitor
+            ? Settings.MultiMonitorMode.Panorama
+            : Settings.MultiMonitorMode.SameView;
+    }
+
+    /// <summary>
+    /// モニターIDをキー（大文字小文字無視）とする個別視界設定マップを構築します。
+    /// </summary>
+    public IReadOnlyDictionary<string, (double AzimuthDeg, double AltitudeDeg)> BuildPerMonitorViewMap()
+    {
+        var map = new Dictionary<string, (double AzimuthDeg, double AltitudeDeg)>(StringComparer.OrdinalIgnoreCase);
+        if (PerMonitorViews is null)
+        {
+            return map;
+        }
+
+        foreach (MonitorViewOverride item in PerMonitorViews)
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.MonitorId))
+            {
+                continue;
+            }
+
+            double az = AstroCalculator.NormalizeDegrees(double.IsFinite(item.ViewAzimuthDeg) ? item.ViewAzimuthDeg : ViewAzimuthDeg);
+            double alt = SanitizeClamp(item.ViewAltitudeDeg, 5.0, 85.0, ViewAltitudeDeg);
+            map[item.MonitorId.Trim()] = (az, alt);
+        }
+
+        return map;
+    }
+
+    /// <summary>
     /// 全設定値を有効範囲内に正規化し、NaN/Infinity等の異常値を安全な既定値へ補正します。
     /// </summary>
     public void Normalize()
@@ -99,6 +194,50 @@ public sealed class AppSettings
         ViewAzimuthDeg = AstroCalculator.NormalizeDegrees(double.IsFinite(ViewAzimuthDeg) ? ViewAzimuthDeg : 180.0);
         ViewAltitudeDeg = SanitizeClamp(ViewAltitudeDeg, 5.0, 85.0, 38.0);
         FieldOfViewDeg = SanitizeClamp(FieldOfViewDeg, 45.0, 120.0, 90.0);
+
+        MultiMonitorMode resolvedMode = GetResolvedMultiMonitorMode();
+        MultiMonitorMode = resolvedMode;
+        EnablePanoramaMultiMonitor = resolvedMode == Settings.MultiMonitorMode.Panorama;
+
+        if (PerMonitorViews is null)
+        {
+            PerMonitorViews = [];
+        }
+        else
+        {
+            // 空ID除外・同一ID重複排除（後勝ち）および値域正規化を行う
+            var deduped = new Dictionary<string, MonitorViewOverride>(StringComparer.OrdinalIgnoreCase);
+            var orderedKeys = new List<string>(PerMonitorViews.Count);
+            foreach (MonitorViewOverride item in PerMonitorViews)
+            {
+                if (item is null || string.IsNullOrWhiteSpace(item.MonitorId))
+                {
+                    continue;
+                }
+
+                string key = item.MonitorId.Trim();
+                if (!deduped.ContainsKey(key))
+                {
+                    orderedKeys.Add(key);
+                }
+
+                deduped[key] = new MonitorViewOverride
+                {
+                    MonitorId = key,
+                    ViewAzimuthDeg = AstroCalculator.NormalizeDegrees(double.IsFinite(item.ViewAzimuthDeg) ? item.ViewAzimuthDeg : ViewAzimuthDeg),
+                    ViewAltitudeDeg = SanitizeClamp(item.ViewAltitudeDeg, 5.0, 85.0, ViewAltitudeDeg)
+                };
+            }
+
+            var normalizedList = new List<MonitorViewOverride>(orderedKeys.Count);
+            foreach (string key in orderedKeys)
+            {
+                normalizedList.Add(deduped[key]);
+            }
+
+            PerMonitorViews = normalizedList;
+        }
+
         UpdateIntervalMinutes = Math.Clamp(UpdateIntervalMinutes, 5, 180);
         ConstellationLineOpacity = SanitizeClamp(ConstellationLineOpacity, 0.05, 1.0, 0.35);
         MilkyWayIntensity = SanitizeClamp(MilkyWayIntensity, 0.10, 1.50, 0.65);
@@ -110,6 +249,25 @@ public sealed class AppSettings
     /// </summary>
     public AppSettings Clone()
     {
+        var clonedPerMonitor = new List<MonitorViewOverride>(PerMonitorViews?.Count ?? 0);
+        if (PerMonitorViews is not null)
+        {
+            foreach (MonitorViewOverride item in PerMonitorViews)
+            {
+                if (item is null)
+                {
+                    continue;
+                }
+
+                clonedPerMonitor.Add(new MonitorViewOverride
+                {
+                    MonitorId = item.MonitorId,
+                    ViewAzimuthDeg = item.ViewAzimuthDeg,
+                    ViewAltitudeDeg = item.ViewAltitudeDeg
+                });
+            }
+        }
+
         return new AppSettings
         {
             LatitudeDeg = LatitudeDeg,
@@ -118,6 +276,8 @@ public sealed class AppSettings
             ViewAltitudeDeg = ViewAltitudeDeg,
             FieldOfViewDeg = FieldOfViewDeg,
             EnablePanoramaMultiMonitor = EnablePanoramaMultiMonitor,
+            MultiMonitorMode = MultiMonitorMode,
+            PerMonitorViews = clonedPerMonitor,
             UpdateIntervalMinutes = UpdateIntervalMinutes,
             ShowConstellationLines = ShowConstellationLines,
             ShowConstellationNames = ShowConstellationNames,

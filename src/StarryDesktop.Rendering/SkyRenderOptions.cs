@@ -95,6 +95,31 @@ public sealed record SkyRenderOptions
     public DateTimeOffset ObservationTimeUtc { get; init; } = DateTimeOffset.UtcNow;
 
     /// <summary>
+    /// 共通仮想カメラの焦点距離オーバーライド（ピクセル単位、マルチモニターパノラマ時のみ指定）。
+    /// </summary>
+    public double? FocalLengthPxOverride { get; init; }
+
+    /// <summary>
+    /// オフアクシス投影中心のX座標オーバーライド（モニター左端基準ピクセル、マルチモニターパノラマ時のみ指定）。
+    /// </summary>
+    public double? PrincipalXOverride { get; init; }
+
+    /// <summary>
+    /// オフアクシス投影中心のY座標オーバーライド（モニター上端基準ピクセル、マルチモニターパノラマ時のみ指定）。
+    /// </summary>
+    public double? PrincipalYOverride { get; init; }
+
+    /// <summary>
+    /// マルチモニター間で星や線のスケールを揃えるための基準短辺ピクセル数オーバーライド。
+    /// </summary>
+    public int? ReferenceShortEdgePxOverride { get; init; }
+
+    /// <summary>
+    /// 物理サイズ補正時に星・線・文字の実寸見た目を揃える描画スケール倍率オーバーライド。
+    /// </summary>
+    public float? RenderScaleOverride { get; init; }
+
+    /// <summary>
     /// <see cref="AppSettings"/> から指定解像度・指定日時の描画オプションを構築します。
     /// </summary>
     public static SkyRenderOptions FromSettings(
