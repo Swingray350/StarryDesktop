@@ -45,7 +45,12 @@ public sealed class AppSettings
     public bool ShowConstellationLines { get; set; } = true;
 
     /// <summary>
-    /// 有名星座のみに絞って星座線を描画するかどうか。
+    /// 星座名（日本語）を描画するかどうか。
+    /// </summary>
+    public bool ShowConstellationNames { get; set; } = true;
+
+    /// <summary>
+    /// 有名星座のみに絞って星座線・星座名を描画するかどうか。
     /// </summary>
     public bool FamousConstellationsOnly { get; set; } = true;
 
@@ -53,6 +58,26 @@ public sealed class AppSettings
     /// 星座線の不透明度（0.05〜1.0）。
     /// </summary>
     public double ConstellationLineOpacity { get; set; } = 0.35;
+
+    /// <summary>
+    /// 天の川を描画するかどうか。
+    /// </summary>
+    public bool ShowMilkyWay { get; set; } = true;
+
+    /// <summary>
+    /// 天の川の明るさ倍率（0.10〜1.50）。
+    /// </summary>
+    public double MilkyWayIntensity { get; set; } = 0.65;
+
+    /// <summary>
+    /// 月（実際の満ち欠けを再現）を描画するかどうか。
+    /// </summary>
+    public bool ShowMoon { get; set; } = true;
+
+    /// <summary>
+    /// 惑星（水星・金星・火星・木星・土星）を描画するかどうか。
+    /// </summary>
+    public bool ShowPlanets { get; set; } = true;
 
     /// <summary>
     /// 星の全体的な明るさ倍率（0.5〜1.8）。
@@ -71,6 +96,7 @@ public sealed class AppSettings
         FieldOfViewDeg = SanitizeClamp(FieldOfViewDeg, 45.0, 120.0, 90.0);
         UpdateIntervalMinutes = Math.Clamp(UpdateIntervalMinutes, 5, 180);
         ConstellationLineOpacity = SanitizeClamp(ConstellationLineOpacity, 0.05, 1.0, 0.35);
+        MilkyWayIntensity = SanitizeClamp(MilkyWayIntensity, 0.10, 1.50, 0.65);
         StarBrightness = SanitizeClamp(StarBrightness, 0.5, 1.8, 1.0);
     }
 
@@ -88,8 +114,13 @@ public sealed class AppSettings
             FieldOfViewDeg = FieldOfViewDeg,
             UpdateIntervalMinutes = UpdateIntervalMinutes,
             ShowConstellationLines = ShowConstellationLines,
+            ShowConstellationNames = ShowConstellationNames,
             FamousConstellationsOnly = FamousConstellationsOnly,
             ConstellationLineOpacity = ConstellationLineOpacity,
+            ShowMilkyWay = ShowMilkyWay,
+            MilkyWayIntensity = MilkyWayIntensity,
+            ShowMoon = ShowMoon,
+            ShowPlanets = ShowPlanets,
             StarBrightness = StarBrightness
         };
     }

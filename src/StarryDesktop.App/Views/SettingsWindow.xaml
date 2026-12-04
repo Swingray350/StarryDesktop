@@ -203,9 +203,13 @@
                     <!-- 星座線・見た目 -->
                     <Border Style="{StaticResource SectionCardStyle}">
                         <StackPanel>
-                            <TextBlock Text="星座線と星の見え方" Style="{StaticResource SectionTitleStyle}"/>
+                            <TextBlock Text="星座・天の川・星の見え方" Style="{StaticResource SectionTitleStyle}"/>
                             <CheckBox x:Name="ShowConstellationsCheckBox"
                                       Content="星座線を表示する"
+                                      Checked="PreviewCheckBox_Changed"
+                                      Unchecked="PreviewCheckBox_Changed"/>
+                            <CheckBox x:Name="ShowConstellationNamesCheckBox"
+                                      Content="星座名・惑星名を表示する"
                                       Checked="PreviewCheckBox_Changed"
                                       Unchecked="PreviewCheckBox_Changed"/>
                             <CheckBox x:Name="FamousOnlyCheckBox"
@@ -225,6 +229,35 @@
                                     LargeChange="0.1"
                                     ValueChanged="PreviewSlider_ValueChanged"
                                     Margin="0,2,0,6"/>
+
+                            <CheckBox x:Name="ShowMilkyWayCheckBox"
+                                      Content="天の川を表示する"
+                                      Checked="PreviewCheckBox_Changed"
+                                      Unchecked="PreviewCheckBox_Changed"
+                                      Margin="0,2,0,2"/>
+
+                            <DockPanel Margin="0,2">
+                                <TextBlock DockPanel.Dock="Left" Text="天の川の明るさ" Style="{StaticResource LabelMutedStyle}"/>
+                                <TextBlock DockPanel.Dock="Right" x:Name="MilkyWayIntensityValueText" Text="65%" FontSize="12"/>
+                            </DockPanel>
+                            <Slider x:Name="MilkyWayIntensitySlider"
+                                    Minimum="0.1"
+                                    Maximum="1.5"
+                                    SmallChange="0.05"
+                                    LargeChange="0.1"
+                                    ValueChanged="PreviewSlider_ValueChanged"
+                                    Margin="0,2,0,6"/>
+
+                            <CheckBox x:Name="ShowMoonCheckBox"
+                                      Content="月を表示する（満ち欠けを再現）"
+                                      Checked="PreviewCheckBox_Changed"
+                                      Unchecked="PreviewCheckBox_Changed"
+                                      Margin="0,2,0,2"/>
+                            <CheckBox x:Name="ShowPlanetsCheckBox"
+                                      Content="惑星を表示する（水星・金星・火星・木星・土星）"
+                                      Checked="PreviewCheckBox_Changed"
+                                      Unchecked="PreviewCheckBox_Changed"
+                                      Margin="0,2,0,6"/>
 
                             <DockPanel Margin="0,2">
                                 <TextBlock DockPanel.Dock="Left" Text="星の明るさ" Style="{StaticResource LabelMutedStyle}"/>

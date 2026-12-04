@@ -29,9 +29,22 @@ public sealed class StarCatalogLoaderTests
 
         // 88星座分の特徴量が存在し、有名星座と非有名星座の両方が識別されていることを確認する
         Assert.True(catalog.Constellations.Count >= 88);
-        Assert.Contains(catalog.Constellations, c => c.IsFamous && c.Id == "Ori");
+        Assert.Contains(catalog.Constellations, c => c.IsFamous && c.Id == "Ori" && c.JapaneseName == "オリオン座");
         Assert.Contains(catalog.Constellations, c => !c.IsFamous);
-        Assert.All(catalog.Constellations, c => Assert.NotEmpty(c.Segments));
+        Assert.All(catalog.Constellations, c =>
+        {
+            Assert.NotEmpty(c.Segments);
+            Assert.False(string.IsNullOrWhiteSpace(c.JapaneseName));
+            Assert.InRange(c.LabelRaDeg, 0.0, 360.0);
+            Assert.InRange(c.LabelDecDeg, -90.0, 90.0);
+        });
+    }
+
+    [Fact]
+    public void OpenMilkyWayTextureStream_ReturnsNonEmptyStream()
+    {
+        using Stream stream = StarCatalogLoader.OpenMilkyWayTextureStream();
+        Assert.True(stream.Length > 10000);
     }
 
     [Fact]

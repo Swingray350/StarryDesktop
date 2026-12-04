@@ -39,6 +39,10 @@ public partial class App : Application
     private SettingsWindow? _settingsWindow;
     private WinForms.NotifyIcon? _notifyIcon;
     private WinForms.ToolStripMenuItem? _constellationToggleItem;
+    private WinForms.ToolStripMenuItem? _constellationNamesToggleItem;
+    private WinForms.ToolStripMenuItem? _milkyWayToggleItem;
+    private WinForms.ToolStripMenuItem? _moonToggleItem;
+    private WinForms.ToolStripMenuItem? _planetsToggleItem;
     private Icon? _trayIcon;
     private ImageSource? _windowIcon;
     private bool _hasShownTrayTip;
@@ -234,33 +238,35 @@ public partial class App : Application
             }
         };
 
-        _constellationToggleItem = new WinForms.ToolStripMenuItem("星座線を表示")
-        {
-            CheckOnClick = true,
-            Checked = _controller?.CurrentSettings.ShowConstellationLines ?? true
-        };
-        _constellationToggleItem.Click += async (_, _) =>
-        {
-            try
-            {
-                if (_controller is null || _constellationToggleItem is null)
-                {
-                    return;
-                }
+        _constellationToggleItem = CreateToggleMenuItem(
+            "星座線を表示",
+            _controller?.CurrentSettings.ShowConstellationLines ?? true,
+            (controller, enabled) => controller.SetConstellationLinesEnabledAsync(enabled),
+            "Tray constellationToggleItem click failed");
 
-                bool enabled = _constellationToggleItem.Checked;
-                await _controller.SetConstellationLinesEnabledAsync(enabled);
+        _constellationNamesToggleItem = CreateToggleMenuItem(
+            "星座名・惑星名を表示",
+            _controller?.CurrentSettings.ShowConstellationNames ?? true,
+            (controller, enabled) => controller.SetConstellationNamesEnabledAsync(enabled),
+            "Tray constellationNamesToggleItem click failed");
 
-                if (_settingsWindow is not null && _settingsWindow.IsVisible)
-                {
-                    _settingsWindow.SyncFromController();
-                }
-            }
-            catch (Exception ex)
-            {
-                AppLogger.LogError("Tray constellationToggleItem click failed", ex);
-            }
-        };
+        _milkyWayToggleItem = CreateToggleMenuItem(
+            "天の川を表示",
+            _controller?.CurrentSettings.ShowMilkyWay ?? true,
+            (controller, enabled) => controller.SetMilkyWayEnabledAsync(enabled),
+            "Tray milkyWayToggleItem click failed");
+
+        _moonToggleItem = CreateToggleMenuItem(
+            "月を表示",
+            _controller?.CurrentSettings.ShowMoon ?? true,
+            (controller, enabled) => controller.SetMoonEnabledAsync(enabled),
+            "Tray moonToggleItem click failed");
+
+        _planetsToggleItem = CreateToggleMenuItem(
+            "惑星を表示",
+            _controller?.CurrentSettings.ShowPlanets ?? true,
+            (controller, enabled) => controller.SetPlanetsEnabledAsync(enabled),
+            "Tray planetsToggleItem click failed");
 
         var openSettingsItem = new WinForms.ToolStripMenuItem("設定を開く...");
         openSettingsItem.Click += (_, _) => ShowSettingsWindow();
@@ -270,6 +276,10 @@ public partial class App : Application
 
         menu.Items.Add(updateNowItem);
         menu.Items.Add(_constellationToggleItem);
+        menu.Items.Add(_constellationNamesToggleItem);
+        menu.Items.Add(_milkyWayToggleItem);
+        menu.Items.Add(_moonToggleItem);
+        menu.Items.Add(_planetsToggleItem);
         menu.Items.Add(openSettingsItem);
         menu.Items.Add(new WinForms.ToolStripSeparator());
         menu.Items.Add(exitItem);
@@ -293,6 +303,41 @@ public partial class App : Application
         _notifyIcon.DoubleClick += (_, _) => ShowSettingsWindow();
     }
 
+    private WinForms.ToolStripMenuItem CreateToggleMenuItem(
+        string text,
+        bool initialChecked,
+        Func<WallpaperController, bool, Task<WallpaperStatusSnapshot>> applyAsync,
+        string errorContext)
+    {
+        var item = new WinForms.ToolStripMenuItem(text)
+        {
+            CheckOnClick = true,
+            Checked = initialChecked
+        };
+        item.Click += async (_, _) =>
+        {
+            try
+            {
+                if (_controller is null)
+                {
+                    return;
+                }
+
+                await applyAsync(_controller, item.Checked);
+
+                if (_settingsWindow is not null && _settingsWindow.IsVisible)
+                {
+                    _settingsWindow.SyncFromController();
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError(errorContext, ex);
+            }
+        };
+        return item;
+    }
+
     private void Controller_StatusChanged(object? sender, WallpaperStatusSnapshot status)
     {
         if (!string.IsNullOrEmpty(status.LastErrorMessage))
@@ -302,9 +347,29 @@ public partial class App : Application
 
         Dispatcher.InvokeAsync(() =>
         {
-            if (_constellationToggleItem is not null && _controller is not null)
+            if (_controller is not null)
             {
-                _constellationToggleItem.Checked = _controller.CurrentSettings.ShowConstellationLines;
+                AppSettings current = _controller.CurrentSettings;
+                if (_constellationToggleItem is not null)
+                {
+                    _constellationToggleItem.Checked = current.ShowConstellationLines;
+                }
+                if (_constellationNamesToggleItem is not null)
+                {
+                    _constellationNamesToggleItem.Checked = current.ShowConstellationNames;
+                }
+                if (_milkyWayToggleItem is not null)
+                {
+                    _milkyWayToggleItem.Checked = current.ShowMilkyWay;
+                }
+                if (_moonToggleItem is not null)
+                {
+                    _moonToggleItem.Checked = current.ShowMoon;
+                }
+                if (_planetsToggleItem is not null)
+                {
+                    _planetsToggleItem.Checked = current.ShowPlanets;
+                }
             }
 
             if (_notifyIcon is not null)

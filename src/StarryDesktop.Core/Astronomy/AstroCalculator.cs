@@ -3,6 +3,20 @@
 namespace StarryDesktop.Core.Astronomy;
 
 /// <summary>
+/// 天球上の赤道座標（赤経と赤緯）を表します。
+/// </summary>
+/// <param name="RightAscensionDeg">赤経（度、0以上360未満）。</param>
+/// <param name="DeclinationDeg">赤緯（度、-90から+90）。</param>
+public readonly record struct EquatorialCoordinate(double RightAscensionDeg, double DeclinationDeg);
+
+/// <summary>
+/// 天の川銀河基準の銀河座標（銀経と銀緯）を表します。
+/// </summary>
+/// <param name="LongitudeDeg">銀経 l（度、0以上360未満）。</param>
+/// <param name="LatitudeDeg">銀緯 b（度、-90から+90）。</param>
+public readonly record struct GalacticCoordinate(double LongitudeDeg, double LatitudeDeg);
+
+/// <summary>
 /// 観測地における天体の地平座標（方位角と高度）を表します。
 /// </summary>
 /// <param name="AzimuthDeg">方位角（度、北=0, 東=90, 南=180, 西=270）。</param>
@@ -107,6 +121,66 @@ public static class AstroCalculator
     }
 
     /// <summary>
+    /// 地平座標（方位角・高度）を観測地の地方恒星時における赤道座標（赤経・赤緯）へ逆変換します。
+    /// </summary>
+    public static EquatorialCoordinate HorizontalToEquatorial(
+        double azimuthDeg,
+        double altitudeDeg,
+        double latitudeDeg,
+        double localSiderealTimeDeg)
+    {
+        double azRad = DegreesToRadians(azimuthDeg);
+        double altRad = DegreesToRadians(altitudeDeg);
+        double latRad = DegreesToRadians(latitudeDeg);
+
+        double sinAlt = Math.Sin(altRad);
+        double cosAlt = Math.Cos(altRad);
+        double sinLat = Math.Sin(latRad);
+        double cosLat = Math.Cos(latRad);
+        double sinAz = Math.Sin(azRad);
+        double cosAz = Math.Cos(azRad);
+
+        double sinDec = sinAlt * sinLat + cosAlt * cosLat * cosAz;
+        double decDeg = RadiansToDegrees(Math.Asin(Math.Clamp(sinDec, -1.0, 1.0)));
+
+        double y = -sinAz * cosAlt;
+        double x = sinAlt * cosLat - cosAlt * sinLat * cosAz;
+        double haDeg = RadiansToDegrees(Math.Atan2(y, x));
+        double raDeg = NormalizeDegrees(localSiderealTimeDeg - haDeg);
+
+        return new EquatorialCoordinate(raDeg, decDeg);
+    }
+
+    /// <summary>
+    /// J2000赤道座標（赤経・赤緯）をIAU標準の銀河座標（銀経・銀緯）へ変換します。
+    /// </summary>
+    public static GalacticCoordinate EquatorialToGalactic(double raDeg, double decDeg)
+    {
+        // IAU 1958 / J2000.0 銀河北極（α_G=192.85948°, δ_G=27.12825°）および昇交点銀経定数
+        const double raNorthGalacticPoleDeg = 192.85948;
+        const double decNorthGalacticPoleDeg = 27.12825;
+        const double lNcpDeg = 122.93192;
+
+        double dRaRad = DegreesToRadians(raDeg - raNorthGalacticPoleDeg);
+        double decRad = DegreesToRadians(decDeg);
+        double decGRad = DegreesToRadians(decNorthGalacticPoleDeg);
+
+        double sinDec = Math.Sin(decRad);
+        double cosDec = Math.Cos(decRad);
+        double sinDecG = Math.Sin(decGRad);
+        double cosDecG = Math.Cos(decGRad);
+
+        double sinB = sinDec * sinDecG + cosDec * cosDecG * Math.Cos(dRaRad);
+        double bDeg = RadiansToDegrees(Math.Asin(Math.Clamp(sinB, -1.0, 1.0)));
+
+        double y = cosDec * Math.Sin(dRaRad);
+        double x = sinDec * cosDecG - cosDec * sinDecG * Math.Cos(dRaRad);
+        double lDeg = NormalizeDegrees(lNcpDeg - RadiansToDegrees(Math.Atan2(y, x)));
+
+        return new GalacticCoordinate(lDeg, bDeg);
+    }
+
+    /// <summary>
     /// 地平座標からENU（East=+X, North=+Y, Up=+Z）単位ベクトルへ変換します。
     /// </summary>
     public static (double East, double North, double Up) HorizontalToEnu(double azimuthDeg, double altitudeDeg)
@@ -200,10 +274,10 @@ public sealed class SkyCamera
     }
 
     /// <summary>
-    /// 任意のスクリーン座標に対応する視線方向の地平高度（度）を逆算します。
-    /// 背景の夜空グラデーションと地平線境界を正確に描画するために使用します。
+    /// 任意のスクリーン座標に対応する視線方向の地平座標（方位角・高度）を逆算します。
+    /// 天の川テクスチャのサンプリングおよび背景グラデーション計算に使用します。
     /// </summary>
-    public double UnprojectAltitudeDeg(float screenX, float screenY)
+    public HorizontalCoordinate UnprojectHorizontal(float screenX, float screenY)
     {
         double nx = (screenX - Width * 0.5) / FocalLengthPx;
         double ny = (Height * 0.5 - screenY) / FocalLengthPx;
@@ -214,7 +288,35 @@ public sealed class SkyCamera
             Z: _forward.Z + nx * _right.Z + ny * _up.Z);
 
         var dir = Normalize(raw);
-        return AstroCalculator.RadiansToDegrees(Math.Asin(Math.Clamp(dir.Z, -1.0, 1.0)));
+        double altDeg = AstroCalculator.RadiansToDegrees(Math.Asin(Math.Clamp(dir.Z, -1.0, 1.0)));
+        double azDeg = AstroCalculator.NormalizeDegrees(AstroCalculator.RadiansToDegrees(Math.Atan2(dir.X, dir.Y)));
+        return new HorizontalCoordinate(azDeg, altDeg);
+    }
+
+    /// <summary>
+    /// 任意のスクリーン座標に対応する視線方向の地平高度（度）を逆算します。
+    /// 背景の夜空グラデーションと地平線境界を正確に描画するために使用します。
+    /// </summary>
+    public double UnprojectAltitudeDeg(float screenX, float screenY)
+    {
+        return UnprojectHorizontal(screenX, screenY).AltitudeDeg;
+    }
+
+    /// <summary>
+    /// 天球上の基準点から目標点へ向かう接ベクトルをスクリーン座標系に投影し、その方向角（ラジアン、右=+X, 下=+Y）を返します。
+    /// 月の明るい側（太陽側）が画面上でどの角度を向くかを求めるために使用します。
+    /// </summary>
+    public double ProjectTangentDirectionAngleRad(HorizontalCoordinate origin, HorizontalCoordinate target)
+    {
+        (double X, double Y, double Z) o = AstroCalculator.HorizontalToEnu(origin.AzimuthDeg, origin.AltitudeDeg);
+        (double X, double Y, double Z) t = AstroCalculator.HorizontalToEnu(target.AzimuthDeg, target.AltitudeDeg);
+
+        double dot = Dot(t, o);
+        var tangent = Normalize((t.X - dot * o.X, t.Y - dot * o.Y, t.Z - dot * o.Z));
+
+        double dirX = Dot(tangent, _right);
+        double dirY = -Dot(tangent, _up);
+        return Math.Atan2(dirY, dirX);
     }
 
     private static double Dot((double X, double Y, double Z) a, (double X, double Y, double Z) b)

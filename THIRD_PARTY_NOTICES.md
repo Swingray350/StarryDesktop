@@ -12,3 +12,9 @@ This project includes or depends on the following third-party software and datas
 - Package: `SkiaSharp`
 - Source: https://github.com/mono/SkiaSharp
 - License: MIT License
+
+## NASA Deep Star Maps 2020 (Milky Way Texture)
+- File: `src/StarryDesktop.Core/Data/milkyway_gal.jpg` (`milkyway_2020_4k_gal_print.jpg`)
+- Source: https://svs.gsfc.nasa.gov/4851/
+- Credit: NASA/Goddard Space Flight Center Scientific Visualization Studio (Gaia DR2)
+- License: Public Domain (NASA media usage guidelines)

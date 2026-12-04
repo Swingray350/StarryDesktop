@@ -83,4 +83,97 @@ public sealed class SkyRendererTests
         Assert.True(avgChannelSum < 90.0, $"Expected dark sky even at noon, got avg RGB sum {avgChannelSum:F1}");
         Assert.True(result.VisibleStarsCount > 50);
     }
+
+    [Fact]
+    public void Render_ConstellationNamesAndMilkyWayToggles_AffectRenderedOutput()
+    {
+        StarCatalog catalog = StarCatalogLoader.LoadDefault();
+        var renderer = new SkyRenderer();
+
+        // 夏の夜（東京 21:00 JST = 12:00 UTC、さそり座・いて座・はくちょう座の天の川が映る時刻）
+        var summerNightUtc = new DateTimeOffset(2026, 8, 15, 12, 0, 0, TimeSpan.Zero);
+
+        var fullOn = new AppSettings
+        {
+            ShowConstellationLines = true,
+            ShowConstellationNames = true,
+            FamousConstellationsOnly = true,
+            ShowMilkyWay = true
+        };
+        var namesOff = fullOn.Clone();
+        namesOff.ShowConstellationNames = false;
+
+        var milkyOff = fullOn.Clone();
+        milkyOff.ShowMilkyWay = false;
+
+        SkyRenderResult resFull = renderer.Render(
+            catalog,
+            SkyRenderOptions.FromSettings(fullOn, 640, 360, summerNightUtc));
+        SkyRenderResult resNamesOff = renderer.Render(
+            catalog,
+            SkyRenderOptions.FromSettings(namesOff, 640, 360, summerNightUtc));
+        SkyRenderResult resMilkyOff = renderer.Render(
+            catalog,
+            SkyRenderOptions.FromSettings(milkyOff, 640, 360, summerNightUtc));
+
+        Assert.True(resFull.DrawnConstellationNamesCount > 0);
+        Assert.Equal(0, resNamesOff.DrawnConstellationNamesCount);
+        Assert.False(resFull.PngBytes.AsSpan().SequenceEqual(resNamesOff.PngBytes));
+        Assert.False(resFull.PngBytes.AsSpan().SequenceEqual(resMilkyOff.PngBytes));
+    }
+
+    [Fact]
+    public void Render_MoonAndPlanetsAndLinkedPlanetNames_BehaveAsConfigured()
+    {
+        StarCatalog catalog = StarCatalogLoader.LoadDefault();
+        var renderer = new SkyRenderer();
+
+        // 2026年1月3日 12:30 UTC (21:30 JST 東京・東〜南東の空): 満月と木星が見える時刻
+        var fullMoonNightUtc = new DateTimeOffset(2026, 1, 3, 12, 30, 0, TimeSpan.Zero);
+
+        var allOn = new AppSettings
+        {
+            ViewAzimuthDeg = 105.0,
+            ViewAltitudeDeg = 48.0,
+            ShowConstellationLines = true,
+            ShowConstellationNames = true,
+            ShowMoon = true,
+            ShowPlanets = true
+        };
+
+        var moonOff = allOn.Clone();
+        moonOff.ShowMoon = false;
+
+        var planetsOff = allOn.Clone();
+        planetsOff.ShowPlanets = false;
+
+        var namesOff = allOn.Clone();
+        namesOff.ShowConstellationNames = false;
+
+        SkyRenderResult resAllOn = renderer.Render(
+            catalog,
+            SkyRenderOptions.FromSettings(allOn, 640, 360, fullMoonNightUtc));
+        SkyRenderResult resMoonOff = renderer.Render(
+            catalog,
+            SkyRenderOptions.FromSettings(moonOff, 640, 360, fullMoonNightUtc));
+        SkyRenderResult resPlanetsOff = renderer.Render(
+            catalog,
+            SkyRenderOptions.FromSettings(planetsOff, 640, 360, fullMoonNightUtc));
+        SkyRenderResult resNamesOff = renderer.Render(
+            catalog,
+            SkyRenderOptions.FromSettings(namesOff, 640, 360, fullMoonNightUtc));
+
+        Assert.True(resAllOn.MoonDrawn);
+        Assert.False(resMoonOff.MoonDrawn);
+        Assert.False(resAllOn.PngBytes.AsSpan().SequenceEqual(resMoonOff.PngBytes));
+
+        Assert.True(resAllOn.DrawnPlanetsCount > 0);
+        Assert.Equal(0, resPlanetsOff.DrawnPlanetsCount);
+        Assert.False(resAllOn.PngBytes.AsSpan().SequenceEqual(resPlanetsOff.PngBytes));
+
+        // 星座名ON時は惑星名も表示され、OFF時は星座名・惑星名のどちらも表示されない
+        Assert.True(resAllOn.DrawnPlanetNamesCount > 0);
+        Assert.Equal(0, resNamesOff.DrawnConstellationNamesCount);
+        Assert.Equal(0, resNamesOff.DrawnPlanetNamesCount);
+    }
 }

@@ -16,14 +16,20 @@ public sealed record ConstellationSegment(
     double Dec2Deg);
 
 /// <summary>
-/// 1つの星座（または星座の一部）に属する星座線セットを表します。
+/// 1つの星座（または星座の一部）に属する星座線セットとラベル表示位置を表します。
 /// </summary>
 /// <param name="Id">IAUの3文字星座略符（例: Ori, UMa）。</param>
+/// <param name="JapaneseName">日本語和名（例: オリオン座）。</param>
 /// <param name="IsFamous">主要な有名星座に含まれるかどうか。</param>
+/// <param name="LabelRaDeg">星座名ラベルを表示する代表赤経（度、0以上360未満）。</param>
+/// <param name="LabelDecDeg">星座名ラベルを表示する代表赤緯（度、-90から+90）。</param>
 /// <param name="Segments">星座を構成する線分のコレクション。</param>
 public sealed record ConstellationLineSet(
     string Id,
+    string JapaneseName,
     bool IsFamous,
+    double LabelRaDeg,
+    double LabelDecDeg,
     IReadOnlyList<ConstellationSegment> Segments);
 
 /// <summary>

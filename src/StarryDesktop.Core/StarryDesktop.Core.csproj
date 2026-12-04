@@ -9,6 +9,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Data\stars.6.json" />
     <EmbeddedResource Include="Data\constellations.lines.json" />
+    <EmbeddedResource Include="Data\milkyway_gal.jpg" />
   </ItemGroup>
 
 </Project>

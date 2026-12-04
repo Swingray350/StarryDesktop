@@ -19,7 +19,10 @@ public sealed record WallpaperStatusSnapshot(
     int Height,
     int VisibleStarsCount,
     int DrawnConstellationSegmentsCount,
-    string? LastErrorMessage);
+    string? LastErrorMessage,
+    int DrawnConstellationNamesCount = 0,
+    bool MoonDrawn = false,
+    int DrawnPlanetsCount = 0);
 
 /// <summary>
 /// 定期タイマーによる星空壁紙の自動生成・適用、設定変更の保存、およびプレビュー生成を統括するコントローラです。
@@ -139,7 +142,10 @@ public sealed class WallpaperController : IDisposable
                 height,
                 renderResult.VisibleStarsCount,
                 renderResult.DrawnConstellationSegmentsCount,
-                null);
+                null,
+                renderResult.DrawnConstellationNamesCount,
+                renderResult.MoonDrawn,
+                renderResult.DrawnPlanetsCount);
 
             UpdateStatus(newStatus);
             return newStatus;
@@ -203,6 +209,54 @@ public sealed class WallpaperController : IDisposable
     {
         AppSettings updated = CurrentSettings;
         updated.ShowConstellationLines = enabled;
+        return ApplySettingsAsync(updated, updateWallpaperImmediately: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// 現在の設定における星座名表示フラグを指定値に変更し、保存して直ちに壁紙を再生成します。
+    /// </summary>
+    public Task<WallpaperStatusSnapshot> SetConstellationNamesEnabledAsync(
+        bool enabled,
+        CancellationToken cancellationToken = default)
+    {
+        AppSettings updated = CurrentSettings;
+        updated.ShowConstellationNames = enabled;
+        return ApplySettingsAsync(updated, updateWallpaperImmediately: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// 現在の設定における天の川表示フラグを指定値に変更し、保存して直ちに壁紙を再生成します。
+    /// </summary>
+    public Task<WallpaperStatusSnapshot> SetMilkyWayEnabledAsync(
+        bool enabled,
+        CancellationToken cancellationToken = default)
+    {
+        AppSettings updated = CurrentSettings;
+        updated.ShowMilkyWay = enabled;
+        return ApplySettingsAsync(updated, updateWallpaperImmediately: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// 現在の設定における月表示フラグを指定値に変更し、保存して直ちに壁紙を再生成します。
+    /// </summary>
+    public Task<WallpaperStatusSnapshot> SetMoonEnabledAsync(
+        bool enabled,
+        CancellationToken cancellationToken = default)
+    {
+        AppSettings updated = CurrentSettings;
+        updated.ShowMoon = enabled;
+        return ApplySettingsAsync(updated, updateWallpaperImmediately: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// 現在の設定における惑星表示フラグを指定値に変更し、保存して直ちに壁紙を再生成します。
+    /// </summary>
+    public Task<WallpaperStatusSnapshot> SetPlanetsEnabledAsync(
+        bool enabled,
+        CancellationToken cancellationToken = default)
+    {
+        AppSettings updated = CurrentSettings;
+        updated.ShowPlanets = enabled;
         return ApplySettingsAsync(updated, updateWallpaperImmediately: true, cancellationToken);
     }
 

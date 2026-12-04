@@ -50,7 +50,12 @@ public sealed record SkyRenderOptions
     public bool ShowConstellationLines { get; init; } = true;
 
     /// <summary>
-    /// 有名星座のみに絞って星座線を描画するかどうか。
+    /// 星座名（日本語）を描画するかどうか。
+    /// </summary>
+    public bool ShowConstellationNames { get; init; } = true;
+
+    /// <summary>
+    /// 有名星座のみに絞って星座線・星座名を描画するかどうか。
     /// </summary>
     public bool FamousConstellationsOnly { get; init; } = true;
 
@@ -58,6 +63,26 @@ public sealed record SkyRenderOptions
     /// 星座線の不透明度（0.05〜1.0）。
     /// </summary>
     public double ConstellationLineOpacity { get; init; } = 0.35;
+
+    /// <summary>
+    /// 天の川を描画するかどうか。
+    /// </summary>
+    public bool ShowMilkyWay { get; init; } = true;
+
+    /// <summary>
+    /// 天の川の明るさ倍率（0.10〜1.50）。
+    /// </summary>
+    public double MilkyWayIntensity { get; init; } = 0.65;
+
+    /// <summary>
+    /// 月（実際の満ち欠けを再現）を描画するかどうか。
+    /// </summary>
+    public bool ShowMoon { get; init; } = true;
+
+    /// <summary>
+    /// 惑星（水星・金星・火星・木星・土星）を描画するかどうか。
+    /// </summary>
+    public bool ShowPlanets { get; init; } = true;
 
     /// <summary>
     /// 星の全体的な明るさ倍率（0.5〜1.8）。
@@ -93,8 +118,13 @@ public sealed record SkyRenderOptions
             ViewAltitudeDeg = normalized.ViewAltitudeDeg,
             FieldOfViewDeg = normalized.FieldOfViewDeg,
             ShowConstellationLines = normalized.ShowConstellationLines,
+            ShowConstellationNames = normalized.ShowConstellationNames,
             FamousConstellationsOnly = normalized.FamousConstellationsOnly,
             ConstellationLineOpacity = normalized.ConstellationLineOpacity,
+            ShowMilkyWay = normalized.ShowMilkyWay,
+            MilkyWayIntensity = normalized.MilkyWayIntensity,
+            ShowMoon = normalized.ShowMoon,
+            ShowPlanets = normalized.ShowPlanets,
             StarBrightness = normalized.StarBrightness,
             ObservationTimeUtc = (observationTimeUtc ?? DateTimeOffset.UtcNow).ToUniversalTime()
         };

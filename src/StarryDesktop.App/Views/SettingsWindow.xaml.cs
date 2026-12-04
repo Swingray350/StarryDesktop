@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Threading;
@@ -139,8 +138,13 @@ public partial class SettingsWindow : Window
             FovSlider.Value = Math.Round(settings.FieldOfViewDeg);
 
             ShowConstellationsCheckBox.IsChecked = settings.ShowConstellationLines;
+            ShowConstellationNamesCheckBox.IsChecked = settings.ShowConstellationNames;
             FamousOnlyCheckBox.IsChecked = settings.FamousConstellationsOnly;
             LineOpacitySlider.Value = settings.ConstellationLineOpacity;
+            ShowMilkyWayCheckBox.IsChecked = settings.ShowMilkyWay;
+            MilkyWayIntensitySlider.Value = settings.MilkyWayIntensity;
+            ShowMoonCheckBox.IsChecked = settings.ShowMoon;
+            ShowPlanetsCheckBox.IsChecked = settings.ShowPlanets;
             StarBrightnessSlider.Value = settings.StarBrightness;
 
             int intervalIdx = FindNearestIntervalIndex(settings.UpdateIntervalMinutes);
@@ -205,8 +209,13 @@ public partial class SettingsWindow : Window
         settings.ViewAltitudeDeg = AltitudeSlider.Value;
         settings.FieldOfViewDeg = FovSlider.Value;
         settings.ShowConstellationLines = ShowConstellationsCheckBox.IsChecked == true;
+        settings.ShowConstellationNames = ShowConstellationNamesCheckBox.IsChecked == true;
         settings.FamousConstellationsOnly = FamousOnlyCheckBox.IsChecked == true;
         settings.ConstellationLineOpacity = LineOpacitySlider.Value;
+        settings.ShowMilkyWay = ShowMilkyWayCheckBox.IsChecked == true;
+        settings.MilkyWayIntensity = MilkyWayIntensitySlider.Value;
+        settings.ShowMoon = ShowMoonCheckBox.IsChecked == true;
+        settings.ShowPlanets = ShowPlanetsCheckBox.IsChecked == true;
         settings.StarBrightness = StarBrightnessSlider.Value;
 
         int intervalIdx = IntervalComboBox.SelectedIndex;
@@ -226,11 +235,15 @@ public partial class SettingsWindow : Window
         AltitudeValueText.Text = $"{AltitudeSlider.Value:0}°";
         FovValueText.Text = $"{FovSlider.Value:0}°";
         LineOpacityValueText.Text = $"{Math.Round(LineOpacitySlider.Value * 100):0}%";
+        MilkyWayIntensityValueText.Text = $"{Math.Round(MilkyWayIntensitySlider.Value * 100):0}%";
         StarBrightnessValueText.Text = $"{StarBrightnessSlider.Value:0.00}x";
 
         bool showLines = ShowConstellationsCheckBox.IsChecked == true;
-        FamousOnlyCheckBox.IsEnabled = showLines;
+        bool showNames = ShowConstellationNamesCheckBox.IsChecked == true;
+        bool showMilkyWay = ShowMilkyWayCheckBox.IsChecked == true;
+        FamousOnlyCheckBox.IsEnabled = showLines || showNames;
         LineOpacitySlider.IsEnabled = showLines;
+        MilkyWayIntensitySlider.IsEnabled = showMilkyWay;
     }
 
     private static string FormatCardinalDirection(double azimuthDeg)
@@ -275,7 +288,8 @@ public partial class SettingsWindow : Window
 
             BitmapImage bitmap = LoadBitmapFromBytes(result.PngBytes);
             PreviewImage.Source = bitmap;
-            PreviewMetaText.Text = $"プレビュー: 星 {result.VisibleStarsCount}個 / 星座線 {result.DrawnConstellationSegmentsCount}本";
+            string moonInfo = result.MoonDrawn ? "月あり" : "月なし";
+            PreviewMetaText.Text = $"プレビュー: 星 {result.VisibleStarsCount}個 / 惑星 {result.DrawnPlanetsCount}個 / {moonInfo} / 名称 {result.DrawnConstellationNamesCount + result.DrawnPlanetNamesCount}件";
         }
         catch (OperationCanceledException)
         {
@@ -309,8 +323,9 @@ public partial class SettingsWindow : Window
 
         if (status.LastUpdatedLocalTime is { } updatedAt)
         {
+            string moonText = status.MoonDrawn ? "月あり" : "月なし";
             WallpaperStatusText.Text =
-                $"最終壁紙更新: {updatedAt:yyyy/MM/dd HH:mm:ss} | 出力解像度: {status.Width}x{status.Height} | 描画星数: {status.VisibleStarsCount}個 / 星座線: {status.DrawnConstellationSegmentsCount}本";
+                $"最終壁紙更新: {updatedAt:yyyy/MM/dd HH:mm:ss} | {status.Width}x{status.Height} | 星 {status.VisibleStarsCount}個 / 惑星 {status.DrawnPlanetsCount}個 / {moonText}";
         }
         else
         {

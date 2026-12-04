@@ -84,5 +84,46 @@ public sealed class AstroCalculatorTests
 
         double unprojectedAlt = camera.UnprojectAltitudeDeg(960f, 540f);
         Assert.InRange(unprojectedAlt, 37.99, 38.01);
+
+        HorizontalCoordinate centerUnprojected = camera.UnprojectHorizontal(960f, 540f);
+        Assert.InRange(centerUnprojected.AzimuthDeg, 179.99, 180.01);
+        Assert.InRange(centerUnprojected.AltitudeDeg, 37.99, 38.01);
+    }
+
+    [Theory]
+    [InlineData(88.79, 7.41, 35.68, 100.0)]
+    [InlineData(266.40, -28.94, 35.68, 250.0)]
+    [InlineData(10.0, 60.0, 43.06, 355.0)]
+    public void HorizontalToEquatorial_RoundTrip_PreservesCoordinates(
+        double raDeg,
+        double decDeg,
+        double latDeg,
+        double lstDeg)
+    {
+        HorizontalCoordinate horiz = AstroCalculator.EquatorialToHorizontal(raDeg, decDeg, latDeg, lstDeg);
+        EquatorialCoordinate restored = AstroCalculator.HorizontalToEquatorial(
+            horiz.AzimuthDeg,
+            horiz.AltitudeDeg,
+            latDeg,
+            lstDeg);
+
+        double raDiff = Math.Abs(AstroCalculator.NormalizeDegrees(restored.RightAscensionDeg - raDeg));
+        if (raDiff > 180.0) raDiff = 360.0 - raDiff;
+
+        Assert.True(raDiff < 0.001, $"RA round-trip diff too large: {raDiff}");
+        Assert.InRange(Math.Abs(restored.DeclinationDeg - decDeg), 0.0, 0.001);
+    }
+
+    [Fact]
+    public void EquatorialToGalactic_GalacticCenterAndNorthPole_MatchStandardCoordinates()
+    {
+        // 銀河中心（いて座A*付近）は銀経0度・銀緯0度付近になる
+        GalacticCoordinate center = AstroCalculator.EquatorialToGalactic(266.405, -28.936);
+        Assert.True(center.LongitudeDeg < 1.0 || center.LongitudeDeg > 359.0, $"Unexpected l={center.LongitudeDeg}");
+        Assert.True(Math.Abs(center.LatitudeDeg) < 0.5, $"Unexpected b={center.LatitudeDeg}");
+
+        // 銀河北極（J2000）は銀緯+90度付近になる
+        GalacticCoordinate pole = AstroCalculator.EquatorialToGalactic(192.85948, 27.12825);
+        Assert.True(pole.LatitudeDeg > 89.9, $"Unexpected pole b={pole.LatitudeDeg}");
     }
 }
