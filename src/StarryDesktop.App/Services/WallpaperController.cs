@@ -451,7 +451,7 @@ public sealed class WallpaperController : IDisposable
             intervalMinutes = _currentSettings.UpdateIntervalMinutes;
         }
 
-        TimeSpan period = TimeSpan.FromMinutes(Math.Clamp(intervalMinutes, 5, 180));
+        TimeSpan period = TimeSpan.FromMinutes(Math.Clamp(intervalMinutes, 1, 180));
         _timer?.Dispose();
         _timer = new Timer(_ => _ = UpdateWallpaperNowAsync(), null, period, period);
     }

@@ -45,7 +45,7 @@ public sealed class MonitorViewOverride
     /// <summary>
     /// このモニターに割り当てる視線仰角（度）。
     /// </summary>
-    public double ViewAltitudeDeg { get; set; } = 38.0;
+    public double ViewAltitudeDeg { get; set; } = 50.0;
 }
 
 /// <summary>
@@ -71,12 +71,12 @@ public sealed class AppSettings
     /// <summary>
     /// カメラの仰角（度、5〜85）。
     /// </summary>
-    public double ViewAltitudeDeg { get; set; } = 38.0;
+    public double ViewAltitudeDeg { get; set; } = 50.0;
 
     /// <summary>
     /// 水平視野角（度、45〜120）。
     /// </summary>
-    public double FieldOfViewDeg { get; set; } = 90.0;
+    public double FieldOfViewDeg { get; set; } = 120.0;
 
     /// <summary>
     /// マルチモニター時に配置に合わせて方角を繋げてパノラマ表示するかどうか（後方互換用）。
@@ -94,9 +94,9 @@ public sealed class AppSettings
     public List<MonitorViewOverride> PerMonitorViews { get; set; } = [];
 
     /// <summary>
-    /// 壁紙を自動更新する間隔（分、5〜180）。
+    /// 壁紙を自動更新する間隔（分、1〜180）。
     /// </summary>
-    public int UpdateIntervalMinutes { get; set; } = 15;
+    public int UpdateIntervalMinutes { get; set; } = 5;
 
     /// <summary>
     /// 星座線を描画するかどうか。
@@ -116,7 +116,7 @@ public sealed class AppSettings
     /// <summary>
     /// 星座線の不透明度（0.05〜1.0）。
     /// </summary>
-    public double ConstellationLineOpacity { get; set; } = 0.35;
+    public double ConstellationLineOpacity { get; set; } = 0.20;
 
     /// <summary>
     /// 天の川を描画するかどうか。
@@ -126,7 +126,7 @@ public sealed class AppSettings
     /// <summary>
     /// 天の川の明るさ倍率（0.10〜1.50）。
     /// </summary>
-    public double MilkyWayIntensity { get; set; } = 0.65;
+    public double MilkyWayIntensity { get; set; } = 0.50;
 
     /// <summary>
     /// 月（実際の満ち欠けを再現）を描画するかどうか。
@@ -192,8 +192,8 @@ public sealed class AppSettings
         LatitudeDeg = SanitizeClamp(LatitudeDeg, -90.0, 90.0, 35.68);
         LongitudeDeg = SanitizeClamp(LongitudeDeg, -180.0, 180.0, 139.77);
         ViewAzimuthDeg = AstroCalculator.NormalizeDegrees(double.IsFinite(ViewAzimuthDeg) ? ViewAzimuthDeg : 180.0);
-        ViewAltitudeDeg = SanitizeClamp(ViewAltitudeDeg, 5.0, 85.0, 38.0);
-        FieldOfViewDeg = SanitizeClamp(FieldOfViewDeg, 45.0, 120.0, 90.0);
+        ViewAltitudeDeg = SanitizeClamp(ViewAltitudeDeg, 5.0, 85.0, 50.0);
+        FieldOfViewDeg = SanitizeClamp(FieldOfViewDeg, 45.0, 120.0, 120.0);
 
         MultiMonitorMode resolvedMode = GetResolvedMultiMonitorMode();
         MultiMonitorMode = resolvedMode;
@@ -238,9 +238,12 @@ public sealed class AppSettings
             PerMonitorViews = normalizedList;
         }
 
-        UpdateIntervalMinutes = Math.Clamp(UpdateIntervalMinutes, 5, 180);
-        ConstellationLineOpacity = SanitizeClamp(ConstellationLineOpacity, 0.05, 1.0, 0.35);
-        MilkyWayIntensity = SanitizeClamp(MilkyWayIntensity, 0.10, 1.50, 0.65);
+        // 0以下の不正値は最高頻度の1分ではなく既定の5分へ安全にフォールバックし、正の値は1〜180分へ収める
+        UpdateIntervalMinutes = UpdateIntervalMinutes <= 0
+            ? 5
+            : Math.Clamp(UpdateIntervalMinutes, 1, 180);
+        ConstellationLineOpacity = SanitizeClamp(ConstellationLineOpacity, 0.05, 1.0, 0.20);
+        MilkyWayIntensity = SanitizeClamp(MilkyWayIntensity, 0.10, 1.50, 0.50);
         StarBrightness = SanitizeClamp(StarBrightness, 0.5, 1.8, 1.0);
     }
 

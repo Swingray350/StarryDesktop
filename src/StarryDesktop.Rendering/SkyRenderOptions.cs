@@ -37,12 +37,12 @@ public sealed record SkyRenderOptions
     /// <summary>
     /// 視線の仰角（度）。
     /// </summary>
-    public double ViewAltitudeDeg { get; init; } = 38.0;
+    public double ViewAltitudeDeg { get; init; } = 50.0;
 
     /// <summary>
     /// 水平視野角（度）。
     /// </summary>
-    public double FieldOfViewDeg { get; init; } = 90.0;
+    public double FieldOfViewDeg { get; init; } = 120.0;
 
     /// <summary>
     /// 星座線を描画するかどうか。
@@ -62,7 +62,7 @@ public sealed record SkyRenderOptions
     /// <summary>
     /// 星座線の不透明度（0.05〜1.0）。
     /// </summary>
-    public double ConstellationLineOpacity { get; init; } = 0.35;
+    public double ConstellationLineOpacity { get; init; } = 0.20;
 
     /// <summary>
     /// 天の川を描画するかどうか。
@@ -72,7 +72,7 @@ public sealed record SkyRenderOptions
     /// <summary>
     /// 天の川の明るさ倍率（0.10〜1.50）。
     /// </summary>
-    public double MilkyWayIntensity { get; init; } = 0.65;
+    public double MilkyWayIntensity { get; init; } = 0.50;
 
     /// <summary>
     /// 月（実際の満ち欠けを再現）を描画するかどうか。

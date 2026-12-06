@@ -2,6 +2,7 @@
 
 using StarryDesktop.Core.Astronomy;
 using StarryDesktop.Core.Settings;
+using StarryDesktop.Rendering;
 
 namespace StarryDesktop.Tests;
 
@@ -368,6 +369,102 @@ public sealed class MonitorLayoutCalculatorTests
         AppSettings cloned = legacySettings.Clone();
         cloned.PerMonitorViews[0].ViewAzimuthDeg = 45.0;
         Assert.Equal(270.0, legacySettings.PerMonitorViews[0].ViewAzimuthDeg);
+    }
+
+    [Fact]
+    public void AppSettings_DefaultValues_MatchExpectedDefaults()
+    {
+        var settings = new AppSettings();
+        settings.Normalize();
+
+        // 観測地（東京）・基本設定・詳細設定の既定値が仕様通りであることを確認する
+        Assert.Equal(35.68, settings.LatitudeDeg, 6);
+        Assert.Equal(139.77, settings.LongitudeDeg, 6);
+        Assert.Equal(180.0, settings.ViewAzimuthDeg, 6);
+        Assert.Equal(50.0, settings.ViewAltitudeDeg, 6);
+        Assert.Equal(120.0, settings.FieldOfViewDeg, 6);
+        Assert.Equal(MultiMonitorMode.Panorama, settings.GetResolvedMultiMonitorMode());
+        Assert.True(settings.EnablePanoramaMultiMonitor);
+        Assert.True(settings.ShowConstellationLines);
+        Assert.True(settings.ShowConstellationNames);
+        Assert.True(settings.FamousConstellationsOnly);
+        Assert.Equal(0.20, settings.ConstellationLineOpacity, 6);
+        Assert.True(settings.ShowMilkyWay);
+        Assert.Equal(0.50, settings.MilkyWayIntensity, 6);
+        Assert.True(settings.ShowMoon);
+        Assert.True(settings.ShowPlanets);
+        Assert.Equal(1.0, settings.StarBrightness, 6);
+        Assert.Equal(5, settings.UpdateIntervalMinutes);
+
+        var monitorOverride = new MonitorViewOverride();
+        Assert.Equal(50.0, monitorOverride.ViewAltitudeDeg, 6);
+
+        var renderOptions = new SkyRenderOptions();
+        Assert.Equal(35.68, renderOptions.LatitudeDeg, 6);
+        Assert.Equal(139.77, renderOptions.LongitudeDeg, 6);
+        Assert.Equal(180.0, renderOptions.ViewAzimuthDeg, 6);
+        Assert.Equal(50.0, renderOptions.ViewAltitudeDeg, 6);
+        Assert.Equal(120.0, renderOptions.FieldOfViewDeg, 6);
+        Assert.True(renderOptions.ShowConstellationLines);
+        Assert.True(renderOptions.ShowConstellationNames);
+        Assert.True(renderOptions.FamousConstellationsOnly);
+        Assert.Equal(0.20, renderOptions.ConstellationLineOpacity, 6);
+        Assert.True(renderOptions.ShowMilkyWay);
+        Assert.Equal(0.50, renderOptions.MilkyWayIntensity, 6);
+        Assert.True(renderOptions.ShowMoon);
+        Assert.True(renderOptions.ShowPlanets);
+        Assert.Equal(1.0, renderOptions.StarBrightness, 6);
+    }
+
+    [Fact]
+    public void AppSettings_Normalize_InvalidFloatingPointValues_FallBackToExpectedDefaults()
+    {
+        var invalidSettings = new AppSettings
+        {
+            LatitudeDeg = double.NaN,
+            LongitudeDeg = double.PositiveInfinity,
+            ViewAzimuthDeg = double.NaN,
+            ViewAltitudeDeg = double.NegativeInfinity,
+            FieldOfViewDeg = double.NaN,
+            ConstellationLineOpacity = double.NaN,
+            MilkyWayIntensity = double.PositiveInfinity,
+            StarBrightness = double.NaN,
+            UpdateIntervalMinutes = 0
+        };
+
+        invalidSettings.Normalize();
+
+        Assert.Equal(35.68, invalidSettings.LatitudeDeg, 6);
+        Assert.Equal(139.77, invalidSettings.LongitudeDeg, 6);
+        Assert.Equal(180.0, invalidSettings.ViewAzimuthDeg, 6);
+        Assert.Equal(50.0, invalidSettings.ViewAltitudeDeg, 6);
+        Assert.Equal(120.0, invalidSettings.FieldOfViewDeg, 6);
+        Assert.Equal(0.20, invalidSettings.ConstellationLineOpacity, 6);
+        Assert.Equal(0.50, invalidSettings.MilkyWayIntensity, 6);
+        Assert.Equal(1.0, invalidSettings.StarBrightness, 6);
+        Assert.Equal(5, invalidSettings.UpdateIntervalMinutes);
+    }
+
+    [Fact]
+    public void AppSettings_Normalize_ShortIntervals1And3Minutes_ArePreserved()
+    {
+        foreach (int validInterval in new[] { 1, 3, 5 })
+        {
+            var settings = new AppSettings { UpdateIntervalMinutes = validInterval };
+            settings.Normalize();
+            Assert.Equal(validInterval, settings.UpdateIntervalMinutes);
+        }
+
+        foreach (int nonPositive in new[] { 0, -5 })
+        {
+            var settings = new AppSettings { UpdateIntervalMinutes = nonPositive };
+            settings.Normalize();
+            Assert.Equal(5, settings.UpdateIntervalMinutes);
+        }
+
+        var overMax = new AppSettings { UpdateIntervalMinutes = 300 };
+        overMax.Normalize();
+        Assert.Equal(180, overMax.UpdateIntervalMinutes);
     }
 
     private static SkyCamera CreateCamera(MonitorViewPlan plan)

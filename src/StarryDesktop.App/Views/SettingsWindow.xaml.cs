@@ -26,7 +26,9 @@ public partial class SettingsWindow : Window
 
     private static readonly IReadOnlyList<IntervalOption> IntervalOptions =
     [
-        new("5分おき", 5),
+        new("1分おき", 1),
+        new("3分おき", 3),
+        new("5分おき（推奨）", 5),
         new("10分おき", 10),
         new("15分おき", 15),
         new("30分おき", 30),
@@ -35,10 +37,11 @@ public partial class SettingsWindow : Window
 
     private readonly WallpaperController _controller;
     private bool _isInitializingUi;
+    private bool _isAdvancedMode;
     private CancellationTokenSource? _previewCts;
     private IReadOnlyList<MonitorDescriptor> _activeMonitors = [];
     private double _baseViewAzimuthDeg = 180.0;
-    private double _baseViewAltitudeDeg = 38.0;
+    private double _baseViewAltitudeDeg = 50.0;
     private readonly Dictionary<string, (double AzimuthDeg, double AltitudeDeg)> _perMonitorDrafts =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -52,6 +55,7 @@ public partial class SettingsWindow : Window
 
         PopulateDropdowns();
         LoadFromSettings(_controller.CurrentSettings);
+        ApplySettingsViewMode(isAdvanced: false);
         UpdateStatusText(_controller.LastStatus);
 
         _controller.StatusChanged += Controller_StatusChanged;
@@ -379,7 +383,7 @@ public partial class SettingsWindow : Window
 
     private static int FindNearestIntervalIndex(int minutes)
     {
-        int bestIndex = 2; // 既定 15分
+        int bestIndex = 2; // 既定 5分
         int bestDiff = int.MaxValue;
         for (int i = 0; i < IntervalOptions.Count; i++)
         {
@@ -679,6 +683,28 @@ public partial class SettingsWindow : Window
         }
 
         _ = SchedulePreviewRenderAsync(immediate: true);
+    }
+
+    private void BasicModeButton_Click(object sender, RoutedEventArgs e) => ApplySettingsViewMode(isAdvanced: false);
+    private void AdvancedModeButton_Click(object sender, RoutedEventArgs e) => ApplySettingsViewMode(isAdvanced: true);
+
+    private void ApplySettingsViewMode(bool isAdvanced)
+    {
+        _isAdvancedMode = isAdvanced;
+        Visibility advancedVisibility = isAdvanced ? Visibility.Visible : Visibility.Collapsed;
+
+        // 詳細パネルの表示/非表示だけを切り替えることで、編集中の値やドラフトを失わずにモードを往復できる
+        CoordinatesAdvancedPanel.Visibility = advancedVisibility;
+        MultiMonitorAdvancedPanel.Visibility = advancedVisibility;
+        AltitudeAndFovAdvancedPanel.Visibility = advancedVisibility;
+        ConstellationAdvancedPanel.Visibility = advancedVisibility;
+        MilkyWayAdvancedPanel.Visibility = advancedVisibility;
+        StarBrightnessAdvancedPanel.Visibility = advancedVisibility;
+
+        var activeStyle = (Style)FindResource("ModeTabActiveButtonStyle");
+        var inactiveStyle = (Style)FindResource("ModeTabButtonStyle");
+        BasicModeButton.Style = isAdvanced ? inactiveStyle : activeStyle;
+        AdvancedModeButton.Style = isAdvanced ? activeStyle : inactiveStyle;
     }
 
     private void NorthButton_Click(object sender, RoutedEventArgs e) => AzimuthSlider.Value = 0;

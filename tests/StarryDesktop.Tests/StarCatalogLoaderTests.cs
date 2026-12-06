@@ -61,7 +61,7 @@ public sealed class StarCatalogLoaderTests
             // ファイルが存在しない場合はデフォルト値が返る
             AppSettings initial = store.Load();
             Assert.True(initial.ShowConstellationLines);
-            Assert.Equal(15, initial.UpdateIntervalMinutes);
+            Assert.Equal(5, initial.UpdateIntervalMinutes);
 
             initial.ShowConstellationLines = false;
             initial.LatitudeDeg = 43.06;

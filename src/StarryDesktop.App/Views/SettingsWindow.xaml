@@ -91,6 +91,24 @@
             </Style.Triggers>
         </Style>
 
+        <Style x:Key="ModeTabButtonStyle" TargetType="Button" BasedOn="{StaticResource DarkButtonStyle}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#A5B6D2"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#1B2942"/>
+                    <Setter Property="Foreground" Value="#E8EEF9"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="ModeTabActiveButtonStyle" TargetType="Button" BasedOn="{StaticResource PrimaryButtonStyle}">
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="Padding" Value="8,6"/>
+        </Style>
+
         <Style TargetType="CheckBox">
             <Setter Property="Foreground" Value="#E8EEF9"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
@@ -108,17 +126,40 @@
         <!-- 左ペイン：設定項目 -->
         <Grid Grid.Column="0">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
+            <!-- 基本設定 / 詳細設定 切り替えタブ -->
+            <Border Grid.Row="0"
+                    Background="#131C2E"
+                    BorderBrush="#24344F"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="4"
+                    Margin="0,0,0,10">
+                <UniformGrid Columns="2">
+                    <Button x:Name="BasicModeButton"
+                            Content="基本設定"
+                            Margin="0,0,2,0"
+                            Style="{StaticResource ModeTabActiveButtonStyle}"
+                            Click="BasicModeButton_Click"/>
+                    <Button x:Name="AdvancedModeButton"
+                            Content="詳細設定"
+                            Margin="2,0,0,0"
+                            Style="{StaticResource ModeTabButtonStyle}"
+                            Click="AdvancedModeButton_Click"/>
+                </UniformGrid>
+            </Border>
+
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
                 <StackPanel>
                     <!-- 観測場所 -->
                     <Border Style="{StaticResource SectionCardStyle}">
                         <StackPanel>
                             <TextBlock Text="観測場所（ざっくりした位置）" Style="{StaticResource SectionTitleStyle}"/>
-                            <Grid Margin="0,0,0,8">
+                            <Grid Margin="0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="90"/>
                                     <ColumnDefinition Width="*"/>
@@ -129,7 +170,9 @@
                                           SelectionChanged="CityPresetComboBox_SelectionChanged"
                                           Padding="6,4"/>
                             </Grid>
-                            <Grid>
+                            <Grid x:Name="CoordinatesAdvancedPanel"
+                                  Margin="0,8,0,0"
+                                  Visibility="Collapsed">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="55"/>
                                     <ColumnDefinition Width="*"/>
@@ -155,45 +198,47 @@
                     <Border Style="{StaticResource SectionCardStyle}">
                         <StackPanel>
                             <TextBlock Text="カメラ視界（方角と仰角）" Style="{StaticResource SectionTitleStyle}"/>
-                            <Grid Margin="0,0,0,4">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="105"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="マルチモニター表示" Style="{StaticResource LabelMutedStyle}"/>
-                                <ComboBox Grid.Column="1"
-                                          x:Name="MultiMonitorModeComboBox"
-                                          SelectionChanged="MultiMonitorModeComboBox_SelectionChanged"
-                                          Padding="6,4">
-                                    <ComboBoxItem Content="1枚の星空として繋げて表示（サイズ自動補正）"/>
-                                    <ComboBoxItem Content="全モニターに同じ空を表示"/>
-                                    <ComboBoxItem Content="モニターごとに方角を分ける"/>
-                                </ComboBox>
-                            </Grid>
-                            <TextBlock x:Name="MonitorSummaryText"
-                                       Text=""
-                                       FontSize="11"
-                                       Foreground="#95A5C6"
-                                       TextWrapping="Wrap"
-                                       Margin="0,0,0,6"/>
-                            <StackPanel x:Name="PerMonitorSelectorPanel"
-                                        Visibility="Collapsed"
-                                        Margin="0,0,0,8">
-                                <Grid Margin="0,0,0,3">
+                            <StackPanel x:Name="MultiMonitorAdvancedPanel" Visibility="Collapsed">
+                                <Grid Margin="0,0,0,4">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="105"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="編集するモニター" Style="{StaticResource LabelMutedStyle}"/>
+                                    <TextBlock Grid.Column="0" Text="マルチモニター表示" Style="{StaticResource LabelMutedStyle}"/>
                                     <ComboBox Grid.Column="1"
-                                              x:Name="TargetMonitorComboBox"
-                                              SelectionChanged="TargetMonitorComboBox_SelectionChanged"
-                                              Padding="6,4"/>
+                                              x:Name="MultiMonitorModeComboBox"
+                                              SelectionChanged="MultiMonitorModeComboBox_SelectionChanged"
+                                              Padding="6,4">
+                                        <ComboBoxItem Content="1枚の星空として繋げて表示（サイズ自動補正）"/>
+                                        <ComboBoxItem Content="全モニターに同じ空を表示"/>
+                                        <ComboBoxItem Content="モニターごとに方角を分ける"/>
+                                    </ComboBox>
                                 </Grid>
-                                <TextBlock Text="選択したモニターごとに、下の方角・仰角を個別に設定できます"
+                                <TextBlock x:Name="MonitorSummaryText"
+                                           Text=""
                                            FontSize="11"
                                            Foreground="#95A5C6"
-                                           TextWrapping="Wrap"/>
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,6"/>
+                                <StackPanel x:Name="PerMonitorSelectorPanel"
+                                            Visibility="Collapsed"
+                                            Margin="0,0,0,8">
+                                    <Grid Margin="0,0,0,3">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="105"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="編集するモニター" Style="{StaticResource LabelMutedStyle}"/>
+                                        <ComboBox Grid.Column="1"
+                                                  x:Name="TargetMonitorComboBox"
+                                                  SelectionChanged="TargetMonitorComboBox_SelectionChanged"
+                                                  Padding="6,4"/>
+                                    </Grid>
+                                    <TextBlock Text="選択したモニターごとに、下の方角・仰角を個別に設定できます"
+                                               FontSize="11"
+                                               Foreground="#95A5C6"
+                                               TextWrapping="Wrap"/>
+                                </StackPanel>
                             </StackPanel>
                             <UniformGrid Columns="4" Margin="0,0,0,8">
                                 <Button Content="北 (0°)" Margin="0,0,4,0" Style="{StaticResource DarkButtonStyle}" Click="NorthButton_Click"/>
@@ -212,31 +257,35 @@
                                     TickFrequency="1"
                                     IsSnapToTickEnabled="True"
                                     ValueChanged="PreviewSlider_ValueChanged"
-                                    Margin="0,2,0,6"/>
-
-                            <DockPanel Margin="0,2">
-                                <TextBlock DockPanel.Dock="Left" Text="仰角" Style="{StaticResource LabelMutedStyle}"/>
-                                <TextBlock DockPanel.Dock="Right" x:Name="AltitudeValueText" Text="38°" FontSize="12"/>
-                            </DockPanel>
-                            <Slider x:Name="AltitudeSlider"
-                                    Minimum="5"
-                                    Maximum="85"
-                                    TickFrequency="1"
-                                    IsSnapToTickEnabled="True"
-                                    ValueChanged="PreviewSlider_ValueChanged"
-                                    Margin="0,2,0,6"/>
-
-                            <DockPanel Margin="0,2">
-                                <TextBlock DockPanel.Dock="Left" Text="視野角 (FOV)" Style="{StaticResource LabelMutedStyle}"/>
-                                <TextBlock DockPanel.Dock="Right" x:Name="FovValueText" Text="90°" FontSize="12"/>
-                            </DockPanel>
-                            <Slider x:Name="FovSlider"
-                                    Minimum="45"
-                                    Maximum="120"
-                                    TickFrequency="1"
-                                    IsSnapToTickEnabled="True"
-                                    ValueChanged="PreviewSlider_ValueChanged"
                                     Margin="0,2,0,0"/>
+
+                            <StackPanel x:Name="AltitudeAndFovAdvancedPanel"
+                                        Margin="0,6,0,0"
+                                        Visibility="Collapsed">
+                                <DockPanel Margin="0,2">
+                                    <TextBlock DockPanel.Dock="Left" Text="仰角" Style="{StaticResource LabelMutedStyle}"/>
+                                    <TextBlock DockPanel.Dock="Right" x:Name="AltitudeValueText" Text="50°" FontSize="12"/>
+                                </DockPanel>
+                                <Slider x:Name="AltitudeSlider"
+                                        Minimum="5"
+                                        Maximum="85"
+                                        TickFrequency="1"
+                                        IsSnapToTickEnabled="True"
+                                        ValueChanged="PreviewSlider_ValueChanged"
+                                        Margin="0,2,0,6"/>
+
+                                <DockPanel Margin="0,2">
+                                    <TextBlock DockPanel.Dock="Left" Text="視野角 (FOV)" Style="{StaticResource LabelMutedStyle}"/>
+                                    <TextBlock DockPanel.Dock="Right" x:Name="FovValueText" Text="120°" FontSize="12"/>
+                                </DockPanel>
+                                <Slider x:Name="FovSlider"
+                                        Minimum="45"
+                                        Maximum="120"
+                                        TickFrequency="1"
+                                        IsSnapToTickEnabled="True"
+                                        ValueChanged="PreviewSlider_ValueChanged"
+                                        Margin="0,2,0,0"/>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 
@@ -252,23 +301,25 @@
                                       Content="星座名・惑星名を表示する"
                                       Checked="PreviewCheckBox_Changed"
                                       Unchecked="PreviewCheckBox_Changed"/>
-                            <CheckBox x:Name="FamousOnlyCheckBox"
-                                      Content="有名な星座のみ表示（主要31星座）"
-                                      Checked="PreviewCheckBox_Changed"
-                                      Unchecked="PreviewCheckBox_Changed"
-                                      Margin="18,3,0,6"/>
+                            <StackPanel x:Name="ConstellationAdvancedPanel" Visibility="Collapsed">
+                                <CheckBox x:Name="FamousOnlyCheckBox"
+                                          Content="有名な星座のみ表示（主要31星座）"
+                                          Checked="PreviewCheckBox_Changed"
+                                          Unchecked="PreviewCheckBox_Changed"
+                                          Margin="18,3,0,6"/>
 
-                            <DockPanel Margin="0,2">
-                                <TextBlock DockPanel.Dock="Left" Text="星座線の濃さ" Style="{StaticResource LabelMutedStyle}"/>
-                                <TextBlock DockPanel.Dock="Right" x:Name="LineOpacityValueText" Text="35%" FontSize="12"/>
-                            </DockPanel>
-                            <Slider x:Name="LineOpacitySlider"
-                                    Minimum="0.05"
-                                    Maximum="1.0"
-                                    SmallChange="0.05"
-                                    LargeChange="0.1"
-                                    ValueChanged="PreviewSlider_ValueChanged"
-                                    Margin="0,2,0,6"/>
+                                <DockPanel Margin="0,2">
+                                    <TextBlock DockPanel.Dock="Left" Text="星座線の濃さ" Style="{StaticResource LabelMutedStyle}"/>
+                                    <TextBlock DockPanel.Dock="Right" x:Name="LineOpacityValueText" Text="20%" FontSize="12"/>
+                                </DockPanel>
+                                <Slider x:Name="LineOpacitySlider"
+                                        Minimum="0.05"
+                                        Maximum="1.0"
+                                        SmallChange="0.05"
+                                        LargeChange="0.1"
+                                        ValueChanged="PreviewSlider_ValueChanged"
+                                        Margin="0,2,0,6"/>
+                            </StackPanel>
 
                             <CheckBox x:Name="ShowMilkyWayCheckBox"
                                       Content="天の川を表示する"
@@ -276,17 +327,19 @@
                                       Unchecked="PreviewCheckBox_Changed"
                                       Margin="0,2,0,2"/>
 
-                            <DockPanel Margin="0,2">
-                                <TextBlock DockPanel.Dock="Left" Text="天の川の明るさ" Style="{StaticResource LabelMutedStyle}"/>
-                                <TextBlock DockPanel.Dock="Right" x:Name="MilkyWayIntensityValueText" Text="65%" FontSize="12"/>
-                            </DockPanel>
-                            <Slider x:Name="MilkyWayIntensitySlider"
-                                    Minimum="0.1"
-                                    Maximum="1.5"
-                                    SmallChange="0.05"
-                                    LargeChange="0.1"
-                                    ValueChanged="PreviewSlider_ValueChanged"
-                                    Margin="0,2,0,6"/>
+                            <StackPanel x:Name="MilkyWayAdvancedPanel" Visibility="Collapsed">
+                                <DockPanel Margin="0,2">
+                                    <TextBlock DockPanel.Dock="Left" Text="天の川の明るさ" Style="{StaticResource LabelMutedStyle}"/>
+                                    <TextBlock DockPanel.Dock="Right" x:Name="MilkyWayIntensityValueText" Text="50%" FontSize="12"/>
+                                </DockPanel>
+                                <Slider x:Name="MilkyWayIntensitySlider"
+                                        Minimum="0.1"
+                                        Maximum="1.5"
+                                        SmallChange="0.05"
+                                        LargeChange="0.1"
+                                        ValueChanged="PreviewSlider_ValueChanged"
+                                        Margin="0,2,0,6"/>
+                            </StackPanel>
 
                             <CheckBox x:Name="ShowMoonCheckBox"
                                       Content="月を表示する（満ち欠けを再現）"
@@ -297,19 +350,23 @@
                                       Content="惑星を表示する（水星・金星・火星・木星・土星）"
                                       Checked="PreviewCheckBox_Changed"
                                       Unchecked="PreviewCheckBox_Changed"
-                                      Margin="0,2,0,6"/>
+                                      Margin="0,2,0,2"/>
 
-                            <DockPanel Margin="0,2">
-                                <TextBlock DockPanel.Dock="Left" Text="星の明るさ" Style="{StaticResource LabelMutedStyle}"/>
-                                <TextBlock DockPanel.Dock="Right" x:Name="StarBrightnessValueText" Text="1.00x" FontSize="12"/>
-                            </DockPanel>
-                            <Slider x:Name="StarBrightnessSlider"
-                                    Minimum="0.5"
-                                    Maximum="1.8"
-                                    SmallChange="0.05"
-                                    LargeChange="0.1"
-                                    ValueChanged="PreviewSlider_ValueChanged"
-                                    Margin="0,2,0,0"/>
+                            <StackPanel x:Name="StarBrightnessAdvancedPanel"
+                                        Margin="0,4,0,0"
+                                        Visibility="Collapsed">
+                                <DockPanel Margin="0,2">
+                                    <TextBlock DockPanel.Dock="Left" Text="星の明るさ" Style="{StaticResource LabelMutedStyle}"/>
+                                    <TextBlock DockPanel.Dock="Right" x:Name="StarBrightnessValueText" Text="1.00x" FontSize="12"/>
+                                </DockPanel>
+                                <Slider x:Name="StarBrightnessSlider"
+                                        Minimum="0.5"
+                                        Maximum="1.8"
+                                        SmallChange="0.05"
+                                        LargeChange="0.1"
+                                        ValueChanged="PreviewSlider_ValueChanged"
+                                        Margin="0,2,0,0"/>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 
@@ -333,7 +390,7 @@
             </ScrollViewer>
 
             <!-- 下部操作ボタン -->
-            <Grid Grid.Row="1" Margin="0,8,0,0">
+            <Grid Grid.Row="2" Margin="0,8,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="10"/>

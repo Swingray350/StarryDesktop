@@ -91,6 +91,28 @@ public partial class App : Application
         _controller = new WallpaperController(settingsStore, wallpaperService, renderer);
         _controller.StatusChanged += Controller_StatusChanged;
 
+        // 既存ユーザーの手動設定を上書きしないよう、設定ファイル未作成の初回起動時のみ自動起動を既定ONにし初期設定を保存する
+        if (_controller.IsFirstLaunch)
+        {
+            try
+            {
+                StartupRegistrationService.SetStartupEnabled(true);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("Failed to enable default startup registration on first launch", ex);
+            }
+
+            try
+            {
+                settingsStore.Save(_controller.CurrentSettings);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("Failed to save initial settings on first launch", ex);
+            }
+        }
+
         InitializeTrayIcon();
         _controller.Start();
         AppLogger.LogInfo("Application started.");
