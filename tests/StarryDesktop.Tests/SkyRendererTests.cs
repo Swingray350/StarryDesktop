@@ -1,7 +1,9 @@
 #nullable enable
 
 using SkiaSharp;
+using StarryDesktop.Core.Astronomy;
 using StarryDesktop.Core.Data;
+using StarryDesktop.Core.Models;
 using StarryDesktop.Core.Settings;
 using StarryDesktop.Rendering;
 
@@ -175,5 +177,247 @@ public sealed class SkyRendererTests
         Assert.True(resAllOn.DrawnPlanetNamesCount > 0);
         Assert.Equal(0, resNamesOff.DrawnConstellationNamesCount);
         Assert.Equal(0, resNamesOff.DrawnPlanetNamesCount);
+    }
+
+    [Fact]
+    public void Render_QuarterMoon_ShadowSideBlendsIntoSkyBackground()
+    {
+        StarCatalog catalog = StarCatalogLoader.LoadDefault();
+        var renderer = new SkyRenderer();
+
+        // 2026年1月26日 05:00 UTC（輝面比 約50%の半月、東京東空 高度約40°）
+        var quarterMoonUtc = new DateTimeOffset(2026, 1, 26, 5, 0, 0, TimeSpan.Zero);
+        const double lat = 35.68;
+        const double lon = 139.77;
+        const int width = 1280;
+        const int height = 720;
+        const double fovDeg = 90.0;
+
+        double lstDeg = AstroCalculator.CalculateLocalSiderealTimeDeg(quarterMoonUtc, lon);
+        MoonState moon = SolarSystemCalculator.CalculateMoon(quarterMoonUtc);
+        HorizontalCoordinate geoMoon = AstroCalculator.EquatorialToHorizontal(
+            moon.RightAscensionDeg,
+            moon.DeclinationDeg,
+            lat,
+            lstDeg);
+        HorizontalCoordinate topoMoon = SolarSystemCalculator.ApplyLunarParallax(geoMoon, moon.DistanceKm);
+
+        var settingsWithMoon = new AppSettings
+        {
+            LatitudeDeg = lat,
+            LongitudeDeg = lon,
+            ViewAzimuthDeg = topoMoon.AzimuthDeg,
+            ViewAltitudeDeg = topoMoon.AltitudeDeg,
+            FieldOfViewDeg = fovDeg,
+            ShowConstellationLines = false,
+            ShowConstellationNames = false,
+            ShowMilkyWay = false,
+            ShowPlanets = false,
+            ShowMoon = true
+        };
+        AppSettings settingsWithoutMoon = settingsWithMoon.Clone();
+        settingsWithoutMoon.ShowMoon = false;
+
+        SkyRenderResult withMoonRes = renderer.Render(
+            catalog,
+            SkyRenderOptions.FromSettings(settingsWithMoon, width, height, quarterMoonUtc));
+        SkyRenderResult withoutMoonRes = renderer.Render(
+            catalog,
+            SkyRenderOptions.FromSettings(settingsWithoutMoon, width, height, quarterMoonUtc));
+
+        Assert.True(withMoonRes.MoonDrawn);
+        Assert.False(withoutMoonRes.MoonDrawn);
+
+        using SKBitmap moonBmp = SKBitmap.Decode(withMoonRes.PngBytes);
+        using SKBitmap bgBmp = SKBitmap.Decode(withoutMoonRes.PngBytes);
+
+        var camera = new SkyCamera(topoMoon.AzimuthDeg, topoMoon.AltitudeDeg, fovDeg, width, height);
+        ProjectedPoint? center = camera.Project(topoMoon);
+        Assert.NotNull(center);
+
+        HorizontalCoordinate sunHoriz = AstroCalculator.EquatorialToHorizontal(
+            moon.SunRightAscensionDeg,
+            moon.SunDeclinationDeg,
+            lat,
+            lstDeg);
+        double sunAngleRad = camera.ProjectTangentDirectionAngleRad(topoMoon, sunHoriz);
+
+        float scale = Math.Clamp(Math.Min(width, height) / 1080f, 0.45f, 2.5f);
+        float moonRadiusPx = 13.5f * scale;
+        float cosSun = MathF.Cos((float)sunAngleRad);
+        float sinSun = MathF.Sin((float)sunAngleRad);
+
+        // 1. 半月の影側境界（0.85r 内側 vs 1.15r 外側）で不自然な円盤輪郭の段差が出ないことを確認する
+        int innerEdgeX = (int)MathF.Round(center.Value.X - cosSun * moonRadiusPx * 0.85f);
+        int innerEdgeY = (int)MathF.Round(center.Value.Y - sinSun * moonRadiusPx * 0.85f);
+        int outerEdgeX = (int)MathF.Round(center.Value.X - cosSun * moonRadiusPx * 1.15f);
+        int outerEdgeY = (int)MathF.Round(center.Value.Y - sinSun * moonRadiusPx * 1.15f);
+
+        SKColor innerShadow = moonBmp.GetPixel(innerEdgeX, innerEdgeY);
+        SKColor outerSky = moonBmp.GetPixel(outerEdgeX, outerEdgeY);
+        Assert.InRange(Math.Abs(innerShadow.Red - outerSky.Red), 0, 6);
+        Assert.InRange(Math.Abs(innerShadow.Green - outerSky.Green), 0, 6);
+        Assert.InRange(Math.Abs(innerShadow.Blue - outerSky.Blue), 0, 6);
+
+        // 2. 半月の影側（0.55r）でも月光ハロー分の控えめな増加のみに留まり、固定色の円盤が浮かないことを確認する
+        int shadowX = (int)MathF.Round(center.Value.X - cosSun * moonRadiusPx * 0.55f);
+        int shadowY = (int)MathF.Round(center.Value.Y - sinSun * moonRadiusPx * 0.55f);
+        SKColor moonShadow = moonBmp.GetPixel(shadowX, shadowY);
+        SKColor bgShadow = bgBmp.GetPixel(shadowX, shadowY);
+        Assert.InRange(Math.Abs(moonShadow.Red - bgShadow.Red), 0, 32);
+        Assert.InRange(Math.Abs(moonShadow.Green - bgShadow.Green), 0, 32);
+        Assert.InRange(Math.Abs(moonShadow.Blue - bgShadow.Blue), 0, 32);
+
+        // 3. 照らされた側（+0.55r）は背景より十分に明るく描画されていることを確認する
+        int litX = (int)MathF.Round(center.Value.X + cosSun * moonRadiusPx * 0.55f);
+        int litY = (int)MathF.Round(center.Value.Y + sinSun * moonRadiusPx * 0.55f);
+        SKColor moonLit = moonBmp.GetPixel(litX, litY);
+        SKColor bgLit = bgBmp.GetPixel(litX, litY);
+        int litSum = moonLit.Red + moonLit.Green + moonLit.Blue;
+        int bgLitSum = bgLit.Red + bgLit.Green + bgLit.Blue;
+        Assert.True(litSum > bgLitSum + 180, $"Expected lit side ({litSum}) to be noticeably brighter than sky ({bgLitSum}).");
+    }
+
+    [Fact]
+    public void Render_CrescentMoon_ShadowSideMatchesBackgroundSky()
+    {
+        StarCatalog catalog = StarCatalogLoader.LoadDefault();
+        var renderer = new SkyRenderer();
+
+        // 2026年1月22日 08:00 UTC（輝面比 約12.5%の三日月）
+        var crescentMoonUtc = new DateTimeOffset(2026, 1, 22, 8, 0, 0, TimeSpan.Zero);
+        const double lat = 35.68;
+        const double lon = 139.77;
+        const int width = 1280;
+        const int height = 720;
+        const double fovDeg = 90.0;
+
+        double lstDeg = AstroCalculator.CalculateLocalSiderealTimeDeg(crescentMoonUtc, lon);
+        MoonState moon = SolarSystemCalculator.CalculateMoon(crescentMoonUtc);
+        HorizontalCoordinate geoMoon = AstroCalculator.EquatorialToHorizontal(
+            moon.RightAscensionDeg,
+            moon.DeclinationDeg,
+            lat,
+            lstDeg);
+        HorizontalCoordinate topoMoon = SolarSystemCalculator.ApplyLunarParallax(geoMoon, moon.DistanceKm);
+
+        var settingsWithMoon = new AppSettings
+        {
+            LatitudeDeg = lat,
+            LongitudeDeg = lon,
+            ViewAzimuthDeg = topoMoon.AzimuthDeg,
+            ViewAltitudeDeg = topoMoon.AltitudeDeg,
+            FieldOfViewDeg = fovDeg,
+            ShowConstellationLines = false,
+            ShowConstellationNames = false,
+            ShowMilkyWay = false,
+            ShowPlanets = false,
+            ShowMoon = true
+        };
+        AppSettings settingsWithoutMoon = settingsWithMoon.Clone();
+        settingsWithoutMoon.ShowMoon = false;
+
+        SkyRenderResult withMoonRes = renderer.Render(
+            catalog,
+            SkyRenderOptions.FromSettings(settingsWithMoon, width, height, crescentMoonUtc));
+        SkyRenderResult withoutMoonRes = renderer.Render(
+            catalog,
+            SkyRenderOptions.FromSettings(settingsWithoutMoon, width, height, crescentMoonUtc));
+
+        using SKBitmap moonBmp = SKBitmap.Decode(withMoonRes.PngBytes);
+        using SKBitmap bgBmp = SKBitmap.Decode(withoutMoonRes.PngBytes);
+
+        var camera = new SkyCamera(topoMoon.AzimuthDeg, topoMoon.AltitudeDeg, fovDeg, width, height);
+        ProjectedPoint? center = camera.Project(topoMoon);
+        Assert.NotNull(center);
+
+        HorizontalCoordinate sunHoriz = AstroCalculator.EquatorialToHorizontal(
+            moon.SunRightAscensionDeg,
+            moon.SunDeclinationDeg,
+            lat,
+            lstDeg);
+        double sunAngleRad = camera.ProjectTangentDirectionAngleRad(topoMoon, sunHoriz);
+
+        float scale = Math.Clamp(Math.Min(width, height) / 1080f, 0.45f, 2.5f);
+        float sampleOffsetPx = 13.5f * scale * 0.45f;
+        int shadowX = (int)MathF.Round(center.Value.X - MathF.Cos((float)sunAngleRad) * sampleOffsetPx);
+        int shadowY = (int)MathF.Round(center.Value.Y - MathF.Sin((float)sunAngleRad) * sampleOffsetPx);
+
+        SKColor moonShadow = moonBmp.GetPixel(shadowX, shadowY);
+        SKColor bgShadow = bgBmp.GetPixel(shadowX, shadowY);
+
+        Assert.InRange(Math.Abs(moonShadow.Red - bgShadow.Red), 0, 6);
+        Assert.InRange(Math.Abs(moonShadow.Green - bgShadow.Green), 0, 6);
+        Assert.InRange(Math.Abs(moonShadow.Blue - bgShadow.Blue), 0, 6);
+    }
+
+    [Fact]
+    public void Render_BrightPlanet_UsesCompactNakedEyeHaloWithoutSpikes()
+    {
+        StarCatalog catalog = StarCatalogLoader.LoadDefault();
+        var renderer = new SkyRenderer();
+
+        // 2026年10月28日 02:00 UTC（金星 約-4.1等級、東京 高度約38°）
+        var venusUtc = new DateTimeOffset(2026, 10, 28, 2, 0, 0, TimeSpan.Zero);
+        const double lat = 35.68;
+        const double lon = 139.77;
+        const int width = 1920;
+        const int height = 1080;
+        const double fovDeg = 90.0;
+
+        double lstDeg = AstroCalculator.CalculateLocalSiderealTimeDeg(venusUtc, lon);
+        PlanetPosition venus = SolarSystemCalculator.CalculatePlanets(venusUtc).First(p => p.Id == "Venus");
+        HorizontalCoordinate venusHoriz = AstroCalculator.EquatorialToHorizontal(
+            venus.RightAscensionDeg,
+            venus.DeclinationDeg,
+            lat,
+            lstDeg);
+
+        var settingsWithPlanets = new AppSettings
+        {
+            LatitudeDeg = lat,
+            LongitudeDeg = lon,
+            ViewAzimuthDeg = venusHoriz.AzimuthDeg,
+            ViewAltitudeDeg = venusHoriz.AltitudeDeg,
+            FieldOfViewDeg = fovDeg,
+            ShowConstellationLines = false,
+            ShowConstellationNames = false,
+            ShowMilkyWay = false,
+            ShowMoon = false,
+            ShowPlanets = true
+        };
+        AppSettings settingsWithoutPlanets = settingsWithPlanets.Clone();
+        settingsWithoutPlanets.ShowPlanets = false;
+
+        SkyRenderResult withPlanetsRes = renderer.Render(
+            catalog,
+            SkyRenderOptions.FromSettings(settingsWithPlanets, width, height, venusUtc));
+        SkyRenderResult withoutPlanetsRes = renderer.Render(
+            catalog,
+            SkyRenderOptions.FromSettings(settingsWithoutPlanets, width, height, venusUtc));
+
+        using SKBitmap planetBmp = SKBitmap.Decode(withPlanetsRes.PngBytes);
+        using SKBitmap bgBmp = SKBitmap.Decode(withoutPlanetsRes.PngBytes);
+
+        var camera = new SkyCamera(venusHoriz.AzimuthDeg, venusHoriz.AltitudeDeg, fovDeg, width, height);
+        ProjectedPoint? center = camera.Project(venusHoriz);
+        Assert.NotNull(center);
+
+        int cx = (int)MathF.Round(center.Value.X);
+        int cy = (int)MathF.Round(center.Value.Y);
+
+        // 金星中心部は背景より十分に明るく鋭く光っていることを確認する
+        SKColor planetCenter = planetBmp.GetPixel(cx, cy);
+        SKColor bgCenter = bgBmp.GetPixel(cx, cy);
+        int centerSum = planetCenter.Red + planetCenter.Green + planetCenter.Blue;
+        int bgCenterSum = bgCenter.Red + bgCenter.Green + bgCenter.Blue;
+        Assert.True(centerSum > bgCenterSum + 200, $"Expected Venus center ({centerSum}) to be noticeably brighter than sky ({bgCenterSum}).");
+
+        // 18px離れた位置は旧ハロー・十字光条の影響圏内だが、B案では完全に圏外となり背景と一致することを確認する
+        SKColor planetOffset = planetBmp.GetPixel(cx + 18, cy);
+        SKColor bgOffset = bgBmp.GetPixel(cx + 18, cy);
+        Assert.InRange(Math.Abs(planetOffset.Red - bgOffset.Red), 0, 4);
+        Assert.InRange(Math.Abs(planetOffset.Green - bgOffset.Green), 0, 4);
+        Assert.InRange(Math.Abs(planetOffset.Blue - bgOffset.Blue), 0, 4);
     }
 }

@@ -45,6 +45,24 @@ public sealed class SkyRenderer
         double AltitudeDeg,
         string JapaneseName);
 
+    private readonly record struct MoonRenderTarget(
+        MoonState Moon,
+        HorizontalCoordinate TopocentricMoon,
+        float Px,
+        float Py,
+        float MoonRadiusPx);
+
+    private readonly record struct PointSourceRenderStyle(
+        double NegativeMagScale,
+        float CoreRadiusScale,
+        float HaloRadiusScale,
+        double HaloAlphaScale,
+        bool DrawSpikes);
+
+    // 恒星は既存の天体写真風の輝きを維持し、惑星はマイナス等級の膨張と十字光条を抑えた肉眼寄りの点光源にする
+    private static readonly PointSourceRenderStyle StarPointStyle = new(1.0, 1.0f, 1.0f, 1.0, DrawSpikes: true);
+    private static readonly PointSourceRenderStyle PlanetPointStyle = new(0.22, 0.85f, 0.50f, 0.50, DrawSpikes: false);
+
     /// <summary>
     /// 指定されたカタログと描画条件に基づいて星空を描画し、PNGバイト列および統計を返します。
     /// </summary>
@@ -106,6 +124,17 @@ public sealed class SkyRenderer
             DrawMilkyWay(canvas, options, camera, lstDeg, width, height);
         }
 
+        // 星や星座線を描く前の「夜空＋天の川」背景だけを切り出しておき、月の影側が後ろの星を遮蔽しつつ背景へ完全に溶け込むようにする
+        MoonRenderTarget? moonTarget = options.ShowMoon
+            ? TryPrepareMoonRenderTarget(options, camera, lstDeg, scale)
+            : null;
+        using SKBitmap? moonBackgroundBitmap = CaptureMoonBackground(
+            surface,
+            moonTarget,
+            width,
+            height,
+            out SKPointI moonBgOrigin);
+
         int drawnSegments = 0;
         if (options.ShowConstellationLines)
         {
@@ -118,8 +147,16 @@ public sealed class SkyRenderer
             ? DrawPlanets(canvas, options, camera, lstDeg, scale)
             : [];
 
-        SKRect? moonLabelExclusion = options.ShowMoon
-            ? DrawMoon(canvas, options, camera, lstDeg, scale)
+        SKRect? moonLabelExclusion = moonTarget is { } activeMoonTarget
+            ? DrawMoon(
+                canvas,
+                options,
+                camera,
+                lstDeg,
+                scale,
+                activeMoonTarget,
+                moonBackgroundBitmap,
+                moonBgOrigin)
             : null;
 
         int drawnConstellationNames = 0;
@@ -572,7 +609,7 @@ public sealed class SkyRenderer
         // 暗い星から先に描画し、明るい星・ハローの加算が破綻しにくい順序にする
         visibleStars.Sort((a, b) => b.Magnitude.CompareTo(a.Magnitude));
 
-        DrawPointSources(canvas, visibleStars, options.StarBrightness, scale);
+        DrawPointSources(canvas, visibleStars, options.StarBrightness, scale, StarPointStyle);
         return visibleStars.Count;
     }
 
@@ -630,7 +667,7 @@ public sealed class SkyRenderer
 
         if (drawablePoints.Count > 0)
         {
-            DrawPointSources(canvas, drawablePoints, options.StarBrightness, scale);
+            DrawPointSources(canvas, drawablePoints, options.StarBrightness, scale, PlanetPointStyle);
         }
 
         return labels;
@@ -650,7 +687,8 @@ public sealed class SkyRenderer
         SKCanvas canvas,
         IReadOnlyList<DrawableCelestialPoint> points,
         double starBrightness,
-        float scale)
+        float scale,
+        PointSourceRenderStyle style)
     {
         using var haloPaint = new SKPaint
         {
@@ -678,15 +716,20 @@ public sealed class SkyRenderer
             // 地平線に近い天体は大気減光により自然に暗くする
             double extinction = 0.20 + 0.80 * SmoothStep(0.0, 6.0, point.AltitudeDeg);
 
+            // 惑星などマイナス等級の天体が過度な光球に見えないよう、スタイルに応じて負側の伸びを圧縮する
+            double effectiveMag = point.Magnitude < 0.0
+                ? point.Magnitude * style.NegativeMagScale
+                : point.Magnitude;
+
             // 等級から視覚的な強さを算出する（暗い6等星からマイナス等級の金星・木星・シリウスまで表現）
-            double normalizedBright = Math.Clamp((6.4 - point.Magnitude) / 7.8, 0.06, 1.48);
+            double normalizedBright = Math.Clamp((6.4 - effectiveMag) / 7.8, 0.06, 1.48);
             double intensity = Math.Pow(normalizedBright, 1.18) * brightness * extinction;
 
-            float coreRadius = (float)((0.65 + Math.Pow(normalizedBright, 1.55) * 2.05) * scale);
-            float haloRadius = (float)((2.2 + Math.Pow(normalizedBright, 1.90) * 14.5) * scale);
+            float coreRadius = (float)((0.65 + Math.Pow(normalizedBright, 1.55) * 2.05) * scale * style.CoreRadiusScale);
+            float haloRadius = (float)((2.2 + Math.Pow(normalizedBright, 1.90) * 14.5) * scale * style.HaloRadiusScale);
 
-            byte haloAlpha = (byte)Math.Clamp((int)Math.Round(155.0 * intensity), 10, 225);
-            byte midAlpha = (byte)Math.Clamp((int)Math.Round(50.0 * intensity), 3, 130);
+            byte haloAlpha = (byte)Math.Clamp((int)Math.Round(155.0 * intensity * style.HaloAlphaScale), 10, 225);
+            byte midAlpha = (byte)Math.Clamp((int)Math.Round(50.0 * intensity * style.HaloAlphaScale), 3, 130);
 
             var centerHaloColor = new SKColor(point.Color.Red, point.Color.Green, point.Color.Blue, haloAlpha);
             var midHaloColor = new SKColor(point.Color.Red, point.Color.Green, point.Color.Blue, midAlpha);
@@ -711,10 +754,10 @@ public sealed class SkyRenderer
             corePaint.Color = coreColor;
             canvas.DrawCircle(point.X, point.Y, coreRadius, corePaint);
 
-            // 特に明るい1等星および明るい惑星にごく控えめな十字光条（回折スパイク）を添える
-            if (point.Magnitude <= 1.35)
+            // 特に明るい1等星にごく控えめな十字光条（回折スパイク）を添える（惑星は肉眼寄り表現のため除外）
+            if (style.DrawSpikes && effectiveMag <= 1.35)
             {
-                double spikeFactor = Math.Clamp((1.4 - point.Magnitude) / 2.8, 0.15, 1.15) * extinction * brightness;
+                double spikeFactor = Math.Clamp((1.4 - effectiveMag) / 2.8, 0.15, 1.15) * extinction * brightness;
                 float spikeLen = (float)((6.5 + spikeFactor * 14.0) * scale);
                 byte spikeAlpha = (byte)Math.Clamp((int)Math.Round(70.0 * spikeFactor), 10, 105);
 
@@ -740,8 +783,7 @@ public sealed class SkyRenderer
         }
     }
 
-    private static SKRect? DrawMoon(
-        SKCanvas canvas,
+    private static MoonRenderTarget? TryPrepareMoonRenderTarget(
         SkyRenderOptions options,
         SkyCamera camera,
         double lstDeg,
@@ -782,18 +824,107 @@ public sealed class SkyRenderer
             return null;
         }
 
-        double horizonFade = SmoothStep(-0.5, 4.0, topocentricMoon.AltitudeDeg);
+        return new MoonRenderTarget(moon, topocentricMoon, px, py, moonRadiusPx);
+    }
+
+    private static SKBitmap? CaptureMoonBackground(
+        SKSurface surface,
+        MoonRenderTarget? moonTarget,
+        int width,
+        int height,
+        out SKPointI origin)
+    {
+        origin = default;
+        if (moonTarget is not { } target)
+        {
+            return null;
+        }
+
+        int left = (int)MathF.Floor(target.Px - target.MoonRadiusPx) - 2;
+        int top = (int)MathF.Floor(target.Py - target.MoonRadiusPx) - 2;
+        int right = (int)MathF.Ceiling(target.Px + target.MoonRadiusPx) + 2;
+        int bottom = (int)MathF.Ceiling(target.Py + target.MoonRadiusPx) + 2;
+
+        var targetRect = new SKRectI(left, top, right, bottom);
+        var canvasRect = new SKRectI(0, 0, width, height);
+        var intersect = SKRectI.Intersect(targetRect, canvasRect);
+        if (intersect.Width <= 0 || intersect.Height <= 0)
+        {
+            return null;
+        }
+
+        var bgInfo = new SKImageInfo(intersect.Width, intersect.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        var bgBitmap = new SKBitmap(bgInfo);
+        if (!surface.ReadPixels(bgInfo, bgBitmap.GetPixels(), bgBitmap.RowBytes, intersect.Left, intersect.Top))
+        {
+            bgBitmap.Dispose();
+            return null;
+        }
+
+        origin = new SKPointI(intersect.Left, intersect.Top);
+        return bgBitmap;
+    }
+
+    private static SKRect DrawMoon(
+        SKCanvas canvas,
+        SkyRenderOptions options,
+        SkyCamera camera,
+        double lstDeg,
+        float scale,
+        MoonRenderTarget target,
+        SKBitmap? moonBackgroundBitmap,
+        SKPointI moonBgOrigin)
+    {
+        MoonState moon = target.Moon;
+        float px = target.Px;
+        float py = target.Py;
+        float moonRadiusPx = target.MoonRadiusPx;
+
+        double horizonFade = SmoothStep(-0.5, 4.0, target.TopocentricMoon.AltitudeDeg);
         double brightness = Math.Clamp(options.StarBrightness, 0.5, 1.8);
 
         // 地平線付近では大気散乱により月色をわずかに温かみのある淡琥珀色へ寄せる
-        double warmth = 1.0 - SmoothStep(0.0, 12.0, topocentricMoon.AltitudeDeg);
+        double warmth = 1.0 - SmoothStep(0.0, 12.0, target.TopocentricMoon.AltitudeDeg);
         SKColor litTint = LerpColor(new SKColor(246, 242, 232), new SKColor(248, 212, 165), warmth);
 
-        // 1. 背後の柔らかな月光ハロー（4ストップで境目のない自然な指数減衰を作る）
+        // 太陽の方向角を先に算出し、月光ハローのオフセット方向と月円盤の回転角の両方に使う
+        HorizontalCoordinate sunHoriz = AstroCalculator.EquatorialToHorizontal(
+            moon.SunRightAscensionDeg,
+            moon.SunDeclinationDeg,
+            options.LatitudeDeg,
+            lstDeg);
+        double sunAngleRad = camera.ProjectTangentDirectionAngleRad(target.TopocentricMoon, sunHoriz);
+
+        // 1. 影側による後ろの星・星座線の自然な遮蔽と背景夜空への同化
+        if (moonBackgroundBitmap is not null)
+        {
+            using var clipBuilder = new SKPathBuilder();
+            clipBuilder.AddCircle(px, py, moonRadiusPx);
+            using SKPath clipPath = clipBuilder.Detach();
+
+            using var bgImage = SKImage.FromBitmap(moonBackgroundBitmap);
+            using var bgPaint = new SKPaint
+            {
+                IsAntialias = true,
+                Color = new SKColor(255, 255, 255, (byte)Math.Clamp((int)Math.Round(horizonFade * 255.0), 0, 255))
+            };
+            var bgSampling = new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None);
+
+            canvas.Save();
+            canvas.ClipPath(clipPath, SKClipOperation.Intersect, antialias: true);
+            canvas.DrawImage(bgImage, moonBgOrigin.X, moonBgOrigin.Y, bgSampling, bgPaint);
+            canvas.Restore();
+        }
+
+        // 2. 背後の柔らかな月光ハロー（月面より先に描き、欠けている側の縁に不自然な段差が出ないようにする）
         if (moon.IlluminationFraction > 0.02)
         {
+            float haloOffset = moonRadiusPx * (float)((1.0 - moon.IlluminationFraction) * 0.40);
+            float haloX = px + MathF.Cos((float)sunAngleRad) * haloOffset;
+            float haloY = py + MathF.Sin((float)sunAngleRad) * haloOffset;
+
             float glowRadius = moonRadiusPx * (float)(2.8 + 2.8 * moon.IlluminationFraction);
-            double glowFactor = moon.IlluminationFraction * horizonFade * Math.Min(1.25, brightness);
+            double glowFactor = Math.Pow(moon.IlluminationFraction, 1.25) * horizonFade * Math.Min(1.25, brightness);
             byte innerAlpha = (byte)Math.Clamp((int)Math.Round(72.0 * glowFactor), 0, 130);
             byte mid1Alpha = (byte)Math.Clamp((int)Math.Round(30.0 * glowFactor), 0, 70);
             byte mid2Alpha = (byte)Math.Clamp((int)Math.Round(9.0 * glowFactor), 0, 28);
@@ -804,16 +935,16 @@ public sealed class SkyRenderer
                 BlendMode = SKBlendMode.Plus
             };
             using var glowShader = SKShader.CreateRadialGradient(
-                new SKPoint(px, py),
+                new SKPoint(haloX, haloY),
                 glowRadius,
                 [litTint.WithAlpha(innerAlpha), litTint.WithAlpha(mid1Alpha), litTint.WithAlpha(mid2Alpha), litTint.WithAlpha(0)],
                 [0.10f, 0.34f, 0.65f, 1.0f],
                 SKShaderTileMode.Clamp);
             glowPaint.Shader = glowShader;
-            canvas.DrawCircle(px, py, glowRadius, glowPaint);
+            canvas.DrawCircle(haloX, haloY, glowRadius, glowPaint);
         }
 
-        // 2. 64x64 オフスクリーン円盤に 3D 球面法線・月面の海・地球照・ターミネーターを計算する
+        // 3. 64x64 オフスクリーン円盤に 3D 球面法線・月面の海・ターミネーターを計算し、照らされた部分のみ不透明に描く
         const int texSize = 64;
         const float texRadiusPx = 29.5f;
         const float aaNorm = 1.4f / texRadiusPx;
@@ -846,31 +977,26 @@ public sealed class SkyRenderer
                 }
 
                 double edgeAlpha = 1.0 - SmoothStep(1.0 - aaNorm, 1.0 + aaNorm, r);
-                double alpha = edgeAlpha * horizonFade;
-
                 double nz = Math.Sqrt(Math.Max(0.0, 1.0 - Math.Min(1.0, r * r)));
                 double ndotl = u * lx + nz * lz;
 
                 double albedo = ComputeLunarMareAlbedo(u, v);
 
-                // 太陽に照らされた側の輝度（月面の回帰反射を模して0.55乗で縁まで自然に明るくする）
-                double terminatorSoft = SmoothStep(-0.02, 0.05, ndotl);
-                double sunlit = terminatorSoft * Math.Pow(Math.Max(0.0, ndotl), 0.55);
+                // 固定の地球照ベタ塗りを廃し、影側（ndotl <= -0.04）は完全透明にして Step 1 の夜空背景へ溶け込ませる
+                double terminatorSoft = SmoothStep(-0.04, 0.12, ndotl);
+                double litCurve = Math.Pow(Math.Max(0.0, (ndotl + 0.04) / 1.04), 0.46);
+                double sunlit = terminatorSoft * litCurve;
+                double surfaceAlpha = edgeAlpha * horizonFade * sunlit;
 
-                // 影側が夜空より黒く沈んで穴のように見えないよう、夜空に溶け込む淡い青灰色の地球照を最低輝度として与える
-                double earthR = (14.0 + 16.0 * albedo) * (1.0 - sunlit * 0.6);
-                double earthG = (24.0 + 20.0 * albedo) * (1.0 - sunlit * 0.6);
-                double earthB = (46.0 + 26.0 * albedo) * (1.0 - sunlit * 0.6);
-
-                double cr = Math.Min(255.0, litTint.Red * sunlit * albedo + earthR);
-                double cg = Math.Min(255.0, litTint.Green * sunlit * albedo + earthG);
-                double cb = Math.Min(255.0, litTint.Blue * sunlit * albedo + earthB);
+                double cr = litTint.Red * albedo;
+                double cg = litTint.Green * albedo;
+                double cb = litTint.Blue * albedo;
 
                 // Premultiplied Alpha 形式で格納する
-                byte outA = (byte)Math.Clamp((int)Math.Round(alpha * 255.0), 0, 255);
-                byte outR = (byte)Math.Clamp((int)Math.Round(cr * alpha), 0, 255);
-                byte outG = (byte)Math.Clamp((int)Math.Round(cg * alpha), 0, 255);
-                byte outB = (byte)Math.Clamp((int)Math.Round(cb * alpha), 0, 255);
+                byte outA = (byte)Math.Clamp((int)Math.Round(surfaceAlpha * 255.0), 0, 255);
+                byte outR = (byte)Math.Clamp((int)Math.Round(cr * surfaceAlpha), 0, 255);
+                byte outG = (byte)Math.Clamp((int)Math.Round(cg * surfaceAlpha), 0, 255);
+                byte outB = (byte)Math.Clamp((int)Math.Round(cb * surfaceAlpha), 0, 255);
 
                 pixels[idx] = outR;
                 pixels[idx + 1] = outG;
@@ -879,14 +1005,7 @@ public sealed class SkyRenderer
             }
         }
 
-        // 3. 太陽の方向角に合わせて月円盤を回転してキャンバスへ描画する
-        HorizontalCoordinate sunHoriz = AstroCalculator.EquatorialToHorizontal(
-            moon.SunRightAscensionDeg,
-            moon.SunDeclinationDeg,
-            options.LatitudeDeg,
-            lstDeg);
-        double sunAngleRad = camera.ProjectTangentDirectionAngleRad(topocentricMoon, sunHoriz);
-
+        // 4. 太陽の方向角に合わせて照らされた月面を描画する
         float drawHalfSize = moonRadiusPx * (texSize * 0.5f / texRadiusPx);
         var destRect = new SKRect(-drawHalfSize, -drawHalfSize, drawHalfSize, drawHalfSize);
         var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
